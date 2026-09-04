@@ -2,12 +2,12 @@ Parent epic: #480
 
 ## Scope
 
-- [x] Add a lazy floating desktop chat and safe-area-aware mobile sheet.
-- [x] Coordinate chat, details panel, and floating-map insets in LTR and RTL.
-- [x] Add shared thread history, author labels, archive/new chat controls, and persisted reload.
-- [x] Attach removable stable timeline-selection context to each sent message.
+- [ ] Add a lazy floating desktop chat and accessible safe-area-aware mobile sheet.
+- [ ] Coordinate chat, details panel, and floating-map insets in LTR and RTL.
+- [ ] Add shared thread history, author labels, archive/new chat controls, and authoritative persisted reload.
+- [ ] Attach removable stable timeline-selection context to each sent message and preserve it for retry.
 - [x] Add contextual clickable examples and streaming tool/progress presentation.
-- [x] Add per-operation review, before/after values, selective apply, and keep-as-is.
+- [ ] Add per-operation review, useful before/after values, selective apply, and keep-as-is.
 - [x] Preserve the existing registration return path for locked users.
 - [x] Add localized copy, privacy disclosure, and finite-metadata-only analytics.
 
