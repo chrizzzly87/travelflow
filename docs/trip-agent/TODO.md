@@ -15,13 +15,13 @@ How the chat runs, which functions the agents may call, and which trip changes t
 - [x] Keep the global rollout disabled while allowing administrator preview.
 - [x] Deploy and smoke-test the named Netlify feature preview.
 
-Preview: [trip-agent-collaborative-ai--travelflowapp.netlify.app](https://trip-agent-collaborative-ai--travelflowapp.netlify.app)
+Preview: [codex-trip-agent-collaborative-ai--travelflowapp.netlify.app](https://codex-trip-agent-collaborative-ai--travelflowapp.netlify.app)
 
 ## PoC stabilization
 
 - [x] Accept empty successful Supabase write responses and refund quota when pre-stream persistence fails.
 - [x] Render request failures inside the conversation with a named error code and a one-click retry of the same message.
-- [x] Stream assistant reasoning into the conversation as a collapsible step list.
+- [ ] Replace provider reasoning tokens with authored public plan and rationale updates; remove previously persisted reasoning parts.
 - [x] Match the planning animation typography to normal assistant text.
 - [x] Add a shadcn command menu for `/` presets and `@` trip, city, activity, stay, and travel context.
 - [x] Log bounded request/run identifiers and failure summaries without prompts, credentials, or raw provider payloads.
@@ -36,7 +36,7 @@ Preview: [trip-agent-collaborative-ai--travelflowapp.netlify.app](https://trip-a
 - [x] Forward refs from the shared button so preact/compat popovers keep a real anchor element.
 - [x] Drop the math, mermaid and syntax-highlighting markdown plugins from the chat renderer.
 - [x] Emit trip changes through a flat wire schema so function-calling models can produce them, and convert to the typed union server-side.
-- [x] Run the planner on the app-wide default model (`ai_default_model_id`) with a controllable reasoning effort and a 12k output budget.
+- [ ] Route each agent through its registry-defined, approved AI Gateway model and keep app-wide model settings from overriding specialist isolation.
 - [x] Show the running step, elapsed time and a slow-request note while a run is in flight.
 - [x] Explain every tool chip, and list the agent's capabilities and possible trip changes in the panel.
 - [x] Move attached context chips into the message box with kind icons.
@@ -45,7 +45,7 @@ Preview: [trip-agent-collaborative-ai--travelflowapp.netlify.app](https://trip-a
 - [x] Drive the `@` and `/` menus from the prompt textarea so arrow keys, filter-as-you-type and Enter work under preact/compat.
 - [x] Render attached context as chips inside the input surface (block-start addon), not beside it.
 - [x] Close out streaming messages and runs left behind by a reload, and offer to ask again.
-- [x] Fall back to the existing Maps key when no dedicated grounding key is set.
+- [ ] Require a dedicated server-only Maps Grounding key; never reuse the browser Maps key.
 - [x] Preview a proposal in the planner itself (calendar, timeline, map), with editing paused while it shows.
 - [x] Group cascading day shifts under the change that caused them, so a shortened stop reads as one decision.
 - [x] Vendor a shadcn-shaped questionnaire (multi-pick and single-pick) instead of `@shadcn/react`, which needs React 19.
@@ -77,6 +77,42 @@ Preview: [trip-agent-collaborative-ai--travelflowapp.netlify.app](https://trip-a
 - [ ] Decide whether transfers should group under their destination stop rather than the stop whose days they occupy.
 - [x] Resolve the specialist model the same way as the orchestrator; a bare model id only worked with the AI Gateway.
 - [ ] Normalize specialist result cards for stays and routes (#485).
+
+## Production-readiness correction plan
+
+### P0 — privacy, runtime, and persistence correctness
+
+- [ ] Stop streaming, returning, storing, and displaying hidden provider reasoning.
+- [ ] Redact provider and credential details from client errors and structured logs.
+- [ ] Keep synchronous Netlify execution below the platform's 60-second limit.
+- [ ] Enforce registry-first Gateway routing, approved providers/models, and zero-data-retention routing constraints.
+- [ ] Hydrate authoritative proposal state on reload and preserve stale/replaced/rejected/apply status.
+- [ ] Make pending-proposal replacement and selected-operation application transactionally consistent.
+- [ ] Tighten trip expiration, editable-share, prompt-definition RLS, quota, and abuse-limit checks.
+
+### P1 — testable planner experience
+
+- [ ] Add accessible mobile dialog behavior: focus containment/restoration, Escape, backdrop, and safe-area handling.
+- [ ] Add archive controls and keep launcher availability consistent with server rollout state.
+- [ ] Keep selection context current, removable, immutable once sent, and preserved by retry.
+- [ ] Review individual operations with useful before/after values and reload-safe statuses.
+- [ ] Verify logical insets and panel/map/detail coordination in LTR and RTL.
+
+### P2 — grounded specialists and administration
+
+- [ ] Add normalized, sourced hotel cards in low/medium/high budget-fit groups without live-price claims.
+- [ ] Add up to three normalized route alternatives with stops, distance, duration, and trade-offs.
+- [ ] Convert a chosen specialist option to a proposal without another model request.
+- [ ] Build Admin transcript inspection, prompt publish/rollback, configuration audit, telemetry, and rollout controls.
+- [ ] Capture tokens and cost without storing raw provider payloads or trip/prompt content in analytics.
+
+### P3 — verification and rollout
+
+- [ ] Add deterministic fake Gateway and Maps fixtures for runtime and browser E2E tests.
+- [ ] Add Supabase concurrency, idempotency, RLS, stale-editor, quota/refund, and atomic-apply integration coverage.
+- [ ] Pass core, targeted browser/integration, i18n, storage, edge, build, release, diff, and React Doctor gates.
+- [ ] Apply reviewed migrations, deploy the named branch preview, and complete authenticated smoke tests.
+- [ ] Merge only when the PR description/checklists accurately describe completed behavior and required checks are green.
 
 ## Delivery tracks
 
