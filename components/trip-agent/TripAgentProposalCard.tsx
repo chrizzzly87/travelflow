@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, Eye, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Eye, PencilLine, RotateCcw, RotateCw } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -8,8 +8,10 @@ import { applyTripAgentOperations, type TripAgentChangeSetV1 } from '../../share
 import { trackEvent } from '../../services/analyticsService';
 import {
     applyTripAgentProposal,
+    loadAppliedTripVersion,
     readTripAgentError,
     rejectTripAgentProposal,
+    revertTripAgentProposal,
 } from '../../services/tripAgentService';
 import { Source, Sources, SourcesContent, SourcesTrigger } from '../ai-elements/sources';
 import { Button } from '../ui/button';
@@ -21,11 +23,7 @@ import {
     QuestionnaireItem,
     QuestionnaireTitle,
 } from '../ui/questionnaire';
-import {
-    groupTripAgentChanges,
-    selectedOperationIdsForGroups,
-    type TripAgentChangeGroup,
-} from './tripAgentChangeGroups';
+import { groupTripAgentChanges, type TripAgentChangeGroup } from './tripAgentChangeGroups';
 
 type Operation = TripAgentChangeSetV1['operations'][number];
 
@@ -77,6 +75,58 @@ const previewShortcutLabel = (): string => (
         : 'Ctrl+Shift+P'
 );
 
+const formatComparisonValue = (value: unknown): string => {
+    if (value === undefined || value === null || value === '') return '—';
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value);
+    return JSON.stringify(value);
+};
+const describeOperationComparison = (
+    trip: ITrip,
+    operation: Operation,
+    t: TFunction,
+): { before: string; after: string } => {
+    if (operation.kind === 'update_trip') {
+        const before = Object.fromEntries(Object.keys(operation.changes).map((key) => [key, trip[key as keyof ITrip]]));
+        return { before: formatComparisonValue(before), after: formatComparisonValue(operation.changes) };
+    }
+    if (operation.kind === 'update_item') {
+        const item = trip.items.find((candidate) => candidate.id === operation.itemId);
+        const before = Object.fromEntries(Object.keys(operation.changes).map((key) => [key, item?.[key as keyof typeof item]]));
+        return { before: formatComparisonValue(before), after: formatComparisonValue(operation.changes) };
+    }
+    if (operation.kind === 'update_stay') {
+        const stay = trip.items.find((candidate) => candidate.id === operation.cityId)?.hotels?.find((candidate) => candidate.id === operation.stayId);
+        const before = Object.fromEntries(Object.keys(operation.changes).map((key) => [key, stay?.[key as keyof typeof stay]]));
+        return { before: formatComparisonValue(before), after: formatComparisonValue(operation.changes) };
+    }
+    if (operation.kind === 'move_item') {
+        const item = trip.items.find((candidate) => candidate.id === operation.itemId);
+        return {
+            before: t('tripAgent.dayValue', { day: (item?.startDateOffset ?? 0) + 1 }),
+            after: t('tripAgent.dayValue', { day: operation.startDateOffset + 1 }),
+        };
+    }
+    if (operation.kind === 'remove_item' || operation.kind === 'remove_stay') {
+        return { before: operation.targetLabel, after: t('tripAgent.removed') };
+    }
+    if (operation.kind === 'add_item') return { before: '—', after: operation.item.title };
+    if (operation.kind === 'add_stay') return { before: '—', after: operation.stay.name };
+    if (operation.kind === 'replace_itinerary') {
+        return {
+            before: t('tripAgent.itemCount', { count: trip.items.length }),
+            after: t('tripAgent.itemCount', { count: operation.items.length }),
+        };
+    }
+    const currentCount = trip.items.filter((item) => (
+        item.startDateOffset < operation.endOffset
+        && item.startDateOffset + item.duration > operation.startOffset
+    )).length;
+    return {
+        before: t('tripAgent.itemCount', { count: currentCount }),
+        after: t('tripAgent.itemCount', { count: operation.items.length }),
+    };
+};
+
 /** First sentence, clipped: proposal summaries arrive as a paragraph. */
 const shortSummary = (summary: string): string => {
     const firstSentence = summary.split(/(?<=[.!?])\s/)[0].trim() || summary.trim();
@@ -120,7 +170,8 @@ const computePreview = (
             trip: null,
             noOpCount: 0,
             skippedCount: 0,
-            error: previewError instanceof Error ? previewError.message : 'Preview failed.',
+            // Localized by the card; the raw message can quote internal ids.
+            error: 'preview-failed',
         };
     }
 };
@@ -135,34 +186,96 @@ export const TripAgentProposalCard: React.FC<{
     changeSet: TripAgentChangeSetV1;
     onApplied: (trip: ITrip, versionId: string, label: string) => void;
     onPreviewTrip?: (trip: ITrip | null) => void;
-    onRevertLastChange?: () => void;
+    /** Restores the trip as it was before this proposal was applied. */
+    onRevertAgentChange?: (input: {
+        trip: ITrip;
+        redoTrip: ITrip;
+        label: string;
+        redoLabel: string;
+        changeSetId: string;
+    }) => void;
+    /** Applies a reviewed set again, after it was applied once and reverted. */
+    onReapplyAgentChange?: (input: { trip: ITrip; label: string; changeSetId: string }) => void;
     /** Only the newest pending proposal answers the preview shortcut. */
     shortcutEnabled?: boolean;
     /** A newer proposal exists, so this one can no longer be applied. */
     isSuperseded?: boolean;
+    /** Live status from the server, which outranks the stored transcript. */
+    serverStatus?: 'pending' | 'applied' | 'applied_partial' | 'rejected' | 'stale' | 'reverted';
+    appliedOperationIds?: string[];
+    /** Version an earlier apply wrote, so a redo survives a reload. */
+    appliedVersionId?: string | null;
     onAskAgain?: () => void;
 }> = ({
     trip,
     changeSet,
     onApplied,
     onPreviewTrip,
-    onRevertLastChange,
+    onRevertAgentChange,
+    onReapplyAgentChange,
     shortcutEnabled,
     isSuperseded,
+    serverStatus,
+    appliedOperationIds,
+    appliedVersionId,
     onAskAgain,
 }) => {
     const { t } = useTranslation('common');
     const groups = useMemo(() => groupTripAgentChanges(trip, changeSet.operations), [changeSet.operations, trip]);
-    const [selectedGroupIds, setSelectedGroupIds] = useState(() => groups.map((group) => group.id));
-    const [stage, setStage] = useState<'select' | 'preview'>('select');
-    const [state, setState] = useState<'pending' | 'applying' | 'applied' | 'reverted' | 'rejected' | 'error'>('pending');
-    const [error, setError] = useState<{ code: string; message: string } | null>(null);
-    const [applied, setApplied] = useState<{ count: number; requested: number } | null>(null);
-
-    const selectedOperationIds = useMemo(
-        () => selectedOperationIdsForGroups(groups, selectedGroupIds),
-        [groups, selectedGroupIds],
+    const [selectedIds, setSelectedIds] = useState<string[]>(
+        () => changeSet.operations.map((operation) => operation.id),
     );
+    const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
+    const [stage, setStage] = useState<'select' | 'preview'>('select');
+    const [state, setState] = useState<'pending' | 'applying' | 'applied' | 'reverted' | 'rejected' | 'error'>(() => {
+        if (serverStatus === 'applied' || serverStatus === 'applied_partial') return 'applied';
+        if (serverStatus === 'reverted') return 'reverted';
+        if (serverStatus === 'rejected' || serverStatus === 'stale') return 'rejected';
+        return 'pending';
+    });
+    const [error, setError] = useState<{ code: string; message: string } | null>(null);
+    // The trip exactly as it stood when this card applied, so Revert restores
+    // that state instead of stepping back through unrelated history entries.
+    const [tripBeforeApply, setTripBeforeApply] = useState<ITrip | null>(null);
+    const [tripAfterApply, setTripAfterApply] = useState<ITrip | null>(null);
+    const [applied, setApplied] = useState<{ count: number; requested: number } | null>(() => (
+        appliedOperationIds?.length
+            ? { count: appliedOperationIds.length, requested: appliedOperationIds.length }
+            : null
+    ));
+
+    // Group rows are the readable default; every operation underneath stays
+    // individually selectable, which is what the review contract requires.
+    const selectedOperationIds = useMemo(
+        () => changeSet.operations
+            .filter((operation) => selectedIds.includes(operation.id))
+            .map((operation) => operation.id),
+        [changeSet.operations, selectedIds],
+    );
+    const selectedGroupIds = useMemo(
+        () => groups
+            .filter((group) => group.operationIds.some((id) => selectedIds.includes(id)))
+            .map((group) => group.id),
+        [groups, selectedIds],
+    );
+
+    const setGroupSelection = (groupIds: string[]) => {
+        const nextGroups = new Set(groupIds);
+        setSelectedIds(groups.flatMap((group) => (
+            nextGroups.has(group.id)
+                // Re-selecting a group restores the whole group, deselecting drops it.
+                ? (selectedGroupIds.includes(group.id)
+                    ? group.operationIds.filter((id) => selectedIds.includes(id))
+                    : group.operationIds)
+                : []
+        )));
+    };
+
+    const toggleOperation = (operationId: string) => {
+        setSelectedIds((current) => (current.includes(operationId)
+            ? current.filter((id) => id !== operationId)
+            : [...current, operationId]));
+    };
 
     const preview = useMemo(
         () => computePreview(trip, changeSet.operations, selectedOperationIds),
@@ -204,13 +317,82 @@ export const TripAgentProposalCard: React.FC<{
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [shortcutEnabled, state]);
 
+    const hasBeenApplied = Boolean(tripAfterApply);
+
+    /** Puts a reverted set back exactly as it was applied, without re-reviewing. */
+    const redo = async () => {
+        if (!onReapplyAgentChange) return;
+        // After a reload this session holds no snapshot, so the version the
+        // apply wrote is fetched instead.
+        const restored = tripAfterApply
+            || (appliedVersionId ? await loadAppliedTripVersion(changeSet.tripId, appliedVersionId) : null);
+        if (!restored) {
+            setState('error');
+            setError({ code: 'TRIP_AGENT_PROPOSAL_NOT_PENDING', message: t('tripAgent.reapplyUnavailable') });
+            return;
+        }
+        onReapplyAgentChange({
+            trip: restored,
+            label: t('tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }),
+            changeSetId: changeSet.id,
+        });
+        setState('applied');
+        trackEvent('trip_agent__proposal--redo', {
+            trip_id: changeSet.tripId,
+            change_set_id: changeSet.id,
+        });
+    };
+
+    /** Reopens a closed card so the same set can be adjusted and applied again. */
+    const reviewAgain = () => {
+        setStage('select');
+        setState('pending');
+        setError(null);
+        trackEvent('trip_agent__proposal--review-again', {
+            trip_id: changeSet.tripId,
+            change_set_id: changeSet.id,
+        });
+    };
+
     const apply = async () => {
         if (selectedOperationIds.length === 0 || (state !== 'pending' && state !== 'error')) return;
         setState('applying');
         setError(null);
+        setTripBeforeApply(trip);
+
+        if (hasBeenApplied) {
+            if (!onReapplyAgentChange) {
+                setState('error');
+                setError({ code: 'TRIP_AGENT_PROPOSAL_NOT_PENDING', message: t('tripAgent.reapplyUnavailable') });
+                return;
+            }
+            const recomputed = computePreview(trip, changeSet.operations, selectedOperationIds);
+            if (!recomputed?.trip) {
+                setState('error');
+                setError({ code: 'TRIP_AGENT_NO_OP', message: t('tripAgent.previewFailed') });
+                return;
+            }
+            onPreviewTrip?.(null);
+            setTripAfterApply(recomputed.trip);
+            onReapplyAgentChange({
+                trip: recomputed.trip,
+                label: t('tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }),
+                changeSetId: changeSet.id,
+            });
+            setApplied({ count: selectedOperationIds.length, requested: selectedOperationIds.length });
+            setState('applied');
+            trackEvent('trip_agent__proposal--reapply', {
+                trip_id: changeSet.tripId,
+                change_set_id: changeSet.id,
+                operation_count: selectedOperationIds.length,
+            });
+            return;
+        }
+
         try {
             const result = await applyTripAgentProposal(changeSet.tripId, changeSet.id, selectedOperationIds);
             onPreviewTrip?.(null);
+            setTripAfterApply(result.trip);
             onApplied(result.trip, result.versionId, changeSet.summary);
             setApplied({ count: result.appliedOperationIds.length, requested: selectedOperationIds.length });
             if (result.appliedOperationIds.length < selectedOperationIds.length) {
@@ -238,17 +420,32 @@ export const TripAgentProposalCard: React.FC<{
     };
 
     const reject = () => {
-        if (state !== 'pending') return;
+        // Any open state can be closed: a card left in an error state used to
+        // trap the reviewer with no way out.
+        if (state === 'applied' || state === 'rejected' || state === 'reverted') return;
         onPreviewTrip?.(null);
         setStage('select');
         setState('rejected');
         trackEvent('trip_agent__proposal--reject', { trip_id: changeSet.tripId, change_set_id: changeSet.id });
-        // The card closes right away; recording the rejection is bookkeeping.
-        void rejectTripAgentProposal(changeSet.tripId, changeSet.id).catch(() => undefined);
+        // The card closes right away; recording the rejection is bookkeeping, and
+        // a throw or a non-promise return must not reach the click handler.
+        void Promise.resolve()
+            .then(() => rejectTripAgentProposal(changeSet.tripId, changeSet.id))
+            .catch(() => undefined);
     };
 
     const revert = () => {
-        onRevertLastChange?.();
+        if (!tripBeforeApply || !tripAfterApply || !onRevertAgentChange) return;
+        void Promise.resolve()
+            .then(() => revertTripAgentProposal(changeSet.tripId, changeSet.id))
+            .catch(() => undefined);
+        onRevertAgentChange({
+            trip: tripBeforeApply,
+            redoTrip: tripAfterApply,
+            label: t('tripAgent.revertLabel', { summary: shortSummary(changeSet.summary) }),
+            redoLabel: t('tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }),
+            changeSetId: changeSet.id,
+        });
         setState('reverted');
         trackEvent('trip_agent__proposal--revert', { trip_id: changeSet.tripId, change_set_id: changeSet.id });
     };
@@ -273,9 +470,19 @@ export const TripAgentProposalCard: React.FC<{
                         ? (applied && applied.count < applied.requested
                             ? t('tripAgent.appliedPartial', { count: applied.count, requested: applied.requested })
                             : t('tripAgent.appliedCount', { count: applied?.count ?? selectedOperationIds.length }))
-                        : state === 'reverted' ? t('tripAgent.reverted') : t('tripAgent.discarded')}
+                        : state === 'reverted' ? t('tripAgent.revertedHint') : t('tripAgent.discarded')}
                 </span>
-                {state === 'applied' && onRevertLastChange && (
+                {(state === 'applied' || state === 'reverted') && (
+                    <Button type="button" variant="ghost" size="sm" onClick={reviewAgain}>
+                        <PencilLine className="size-3.5" />{t('tripAgent.reviewAgain')}
+                    </Button>
+                )}
+                {state === 'reverted' && onReapplyAgentChange && (tripAfterApply || appliedVersionId) && (
+                    <Button type="button" variant="outline" size="sm" onClick={() => void redo()}>
+                        <RotateCw className="size-3.5" />{t('tripAgent.redo')}
+                    </Button>
+                )}
+                {state === 'applied' && onRevertAgentChange && tripBeforeApply && tripAfterApply && (
                     <Button type="button" variant="ghost" size="sm" onClick={revert}>
                         <RotateCcw className="size-3.5" />{t('tripAgent.revert')}
                     </Button>
@@ -312,20 +519,69 @@ export const TripAgentProposalCard: React.FC<{
                             <QuestionnaireChoices
                                 type="multiple"
                                 value={selectedGroupIds}
-                                onValueChange={setSelectedGroupIds}
+                                onValueChange={setGroupSelection}
                                 disabled={state !== 'pending'}
                             >
                                 {groups.map((group) => (
-                                    <QuestionnaireChoice key={group.id} value={group.id} className="min-h-0 gap-2 p-2">
-                                        <span className="text-[13px] font-medium leading-5 text-slate-900">
-                                            {describeGroup(trip, group, t)}
-                                        </span>
-                                        <QuestionnaireChoiceDescription className="mt-0 line-clamp-2 text-[11px] leading-4">
-                                            {group.followUps.length > 0
-                                                ? `${group.primary.rationale} · ${t('tripAgent.groupShifts', { count: countTouchedItems(group.followUps) })}`
-                                                : group.primary.rationale}
-                                        </QuestionnaireChoiceDescription>
-                                    </QuestionnaireChoice>
+                                    <React.Fragment key={group.id}>
+                                        <QuestionnaireChoice value={group.id} className="min-h-0 gap-2 p-2">
+                                            <span className="text-[13px] font-medium leading-5 text-slate-900">
+                                                {describeGroup(trip, group, t)}
+                                            </span>
+                                            <QuestionnaireChoiceDescription className="mt-0 line-clamp-2 text-[11px] leading-4">
+                                                {group.followUps.length > 0
+                                                    ? `${group.primary.rationale} · ${t('tripAgent.groupShifts', { count: countTouchedItems(group.followUps) })}`
+                                                    : group.primary.rationale}
+                                            </QuestionnaireChoiceDescription>
+                                        </QuestionnaireChoice>
+                                        {group.operationIds.length > 1 && (
+                                            <div className="ps-6">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setExpandedGroupId(
+                                                        expandedGroupId === group.id ? null : group.id,
+                                                    )}
+                                                    aria-expanded={expandedGroupId === group.id}
+                                                    className="text-[11px] text-slate-500 underline-offset-2 hover:underline"
+                                                >
+                                                    {expandedGroupId === group.id
+                                                        ? t('tripAgent.hideOperations')
+                                                        : t('tripAgent.showOperations', { count: group.operationIds.length })}
+                                                </button>
+                                                {expandedGroupId === group.id && (
+                                                    <ul className="mt-1 space-y-1">
+                                                        {group.operationIds.map((operationId) => {
+                                                            const operation = changeSet.operations
+                                                                .find((candidate) => candidate.id === operationId);
+                                                            if (!operation) return null;
+                                                            const comparison = describeOperationComparison(trip, operation, t);
+                                                            return (
+                                                                <li key={operationId} className="flex items-start gap-2">
+                                                                    <input
+                                                                        id={`trip-agent-operation-${operationId}`}
+                                                                        type="checkbox"
+                                                                        checked={selectedIds.includes(operationId)}
+                                                                        disabled={state !== 'pending'}
+                                                                        onChange={() => toggleOperation(operationId)}
+                                                                        className="mt-0.5 size-3.5 rounded border-slate-300 text-accent-600 focus:ring-accent-500"
+                                                                    />
+                                                                    <label
+                                                                        htmlFor={`trip-agent-operation-${operationId}`}
+                                                                        className="min-w-0 cursor-pointer text-[11px] leading-4 text-slate-600"
+                                                                    >
+                                                                        <span className="block text-slate-800">{operation.targetLabel}</span>
+                                                                        <span className="block truncate">
+                                                                            {comparison.before} → {comparison.after}
+                                                                        </span>
+                                                                    </label>
+                                                                </li>
+                                                            );
+                                                        })}
+                                                    </ul>
+                                                )}
+                                            </div>
+                                        )}
+                                    </React.Fragment>
                                 ))}
                             </QuestionnaireChoices>
                         </QuestionnaireItem>
@@ -360,7 +616,9 @@ export const TripAgentProposalCard: React.FC<{
                         ))}
                     </ul>
                     {preview?.error && (
-                        <p className="rounded-xl bg-rose-50 p-2.5 text-xs text-rose-800" role="alert">{preview.error}</p>
+                        <p className="rounded-xl bg-rose-50 p-2.5 text-xs text-rose-800" role="alert">
+                            {t('tripAgent.previewFailed')}
+                        </p>
                     )}
                     {!preview?.error && preview?.skippedCount ? (
                         <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-800" role="status">
@@ -419,6 +677,11 @@ export const TripAgentProposalCard: React.FC<{
                     </>
                 ) : (
                     <>
+                        {/* Discard is available here too: an errored preview used to
+                            offer only Back and a failing Apply. */}
+                        <Button type="button" variant="ghost" size="sm" onClick={reject} disabled={state === 'applying'}>
+                            {t('tripAgent.discard')}
+                        </Button>
                         <Button type="button" variant="ghost" size="sm" onClick={() => setStage('select')} disabled={state === 'applying'}>
                             <ArrowLeft className="size-3.5" />{t('tripAgent.backToSelection')}
                         </Button>
@@ -429,7 +692,11 @@ export const TripAgentProposalCard: React.FC<{
                             disabled={selectedOperationIds.length === 0 || state === 'applying' || Boolean(preview?.error)}
                         >
                             {state === 'error' ? <RotateCcw className="size-3.5" /> : null}
-                            {state === 'error' ? t('tripAgent.retryApply') : t('tripAgent.applyCount', { count: selectedOperationIds.length })}
+                            {state === 'error'
+                                ? t('tripAgent.retryApply')
+                                : hasBeenApplied
+                                    ? t('tripAgent.applyAgainCount', { count: selectedOperationIds.length })
+                                    : t('tripAgent.applyCount', { count: selectedOperationIds.length })}
                         </Button>
                     </>
                 )}

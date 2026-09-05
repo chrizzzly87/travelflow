@@ -21,6 +21,7 @@ import {
 } from '../../shared/tripAgentWireOperations.ts';
 import type { ITrip } from '../../types.ts';
 import { readEnv } from './ai-provider-runtime.ts';
+import { errorName, redactDiagnostic } from './trip-agent-redaction.ts';
 import { resolveTripAgentModel } from './trip-agent-model.ts';
 import { runGroundedMapsSpecialist } from './trip-agent-maps-mcp.ts';
 import {
@@ -36,6 +37,22 @@ import {
 } from './trip-agent-store.ts';
 
 const MAX_HISTORY_MESSAGES = 80;
+
+/**
+ * Interactive runs must end before Netlify's non-configurable 60 second
+ * synchronous limit, with room for the closing writes.
+ * @see https://docs.netlify.com/build/functions/configuration/
+ */
+export const INTERACTIVE_RUN_BUDGET_MS = 45_000;
+
+/**
+ * Drops reasoning parts before a message is stored. A provider can still emit
+ * them, and a transcript is read back by collaborators and administrators.
+ */
+export const withoutReasoningParts = (message: TripAgentMessage): TripAgentMessage => {
+  const parts = message.parts.filter((part) => part.type !== 'reasoning');
+  return parts.length === message.parts.length ? message : { ...message, parts };
+};
 
 const messageHasVisibleContent = (message: UIMessage): boolean => message.parts.some((part) => {
   if (part.type === 'text') return part.text.trim().length > 0;
@@ -70,6 +87,7 @@ export const streamTripAgentResponse = async (input: {
   const resolvedModel = await resolveTripAgentModel(definition.model, definition.fallbackModel);
   const runId = crypto.randomUUID();
   let proposalCreated = false;
+  let questionAsked = false;
   let streamFinished = false;
 
   await createTripAgentRun({
@@ -146,6 +164,13 @@ export const streamTripAgentResponse = async (input: {
         allowCustom: z.boolean().optional(),
       }).strict(),
       execute: async ({ question, options, allowCustom }) => {
+        if (proposalCreated) {
+          return {
+            kind: 'trip-agent-question-skipped' as const,
+            message: 'A proposal is already on screen. Ask this in your next answer instead.',
+          };
+        }
+        questionAsked = true;
         console.info('[trip-agent] question asked', {
           tripId: input.trip.id,
           threadId: input.threadId,
@@ -169,6 +194,20 @@ export const streamTripAgentResponse = async (input: {
         sources: z.array(tripAgentSourceSchema).max(30).optional(),
       }).strict(),
       execute: async ({ summary, operations, sources }) => {
+        if (questionAsked) {
+          // Asking and proposing in one answer forces the reviewer to judge
+          // changes that the pending question may still invalidate.
+          console.info('[trip-agent] proposal deferred until the question is answered', {
+            tripId: input.trip.id,
+            threadId: input.threadId,
+            requestId: input.requestId,
+            runId,
+          });
+          return {
+            kind: 'trip-agent-proposal-deferred' as const,
+            message: 'You asked the traveller a question in this answer. Wait for their reply, then propose. Do not describe changes as proposed.',
+          };
+        }
         const parsedOperations = toTypedTripChangeOperations(operations);
         if (parsedOperations.status === 'invalid') {
           console.error('[trip-agent] proposal rejected as invalid', {
@@ -251,8 +290,9 @@ Rules:
 - If create_trip_proposal answers with kind "trip-agent-proposal-invalid", fix exactly the listed fields and call it once more, then explain in plain text if it still fails.
 - Give a concise public plan and rationale in normal text: at most four short sentences. Do not expose private chain-of-thought.
 - Before a long tool run, say in one sentence what you are about to do.
-- When a proposal frees days or leaves a gap — a removed stop, a shortened stay — call ask_traveler once, after create_trip_proposal, with two to four concrete options for those days (for example extending nearby stays, shortening the whole trip, or adding another stop). Keep each option label under six words and set allowCustom.
-- Call ask_traveler at most once per answer, and never for a question the trip data already answers.
+- If the request leaves a real choice open — what should happen to days a removal frees, which of two stops is meant, how far to shorten a stay — call ask_traveler first and stop there. Do not propose in the same answer, and do not describe changes as proposed: nothing has been prepared yet.
+- Offer two to four concrete options with labels under six words, set allowCustom, and call ask_traveler at most once per answer. Never ask what the trip data already answers.
+- Once the traveller has answered, put the whole plan into one create_trip_proposal call.
 - Only one proposal may be open at a time. When the traveller answers a follow-up question, put the whole updated plan into a single new create_trip_proposal call rather than adding a second one.
 - Nothing changes until the user explicitly applies selected proposal operations.`,
     tools: agentTools,
@@ -287,8 +327,14 @@ Rules:
       agent,
       uiMessages: canonicalMessages,
       abortSignal: input.abortSignal,
-      timeout: { totalMs: 90_000 },
-      sendReasoning: true,
+      // Netlify terminates a synchronous function at 60s, outside this code's
+      // error handling, which left runs stuck as "running". The interactive
+      // budget stays below that so the run always finishes here.
+      timeout: { totalMs: INTERACTIVE_RUN_BUDGET_MS },
+      // Hidden reasoning never leaves the provider: it is not streamed to the
+      // panel and never stored. The public plan the model writes as text is the
+      // only account of its thinking.
+      sendReasoning: false,
       sendSources: true,
       generateMessageId: () => crypto.randomUUID(),
       messageMetadata: () => ({
@@ -319,7 +365,7 @@ Rules:
         streamFinished = true;
         const status = isAborted ? 'cancelled' : outcome.status === 'completed' ? 'completed' : 'failed';
         await persistTripAgentMessage({
-          message: responseMessage as TripAgentMessage,
+          message: withoutReasoningParts(responseMessage as TripAgentMessage),
           threadId: input.threadId,
           tripId: input.trip.id,
           status: isAborted ? 'cancelled' : status === 'failed' ? 'failed' : 'complete',
@@ -349,8 +395,8 @@ Rules:
           requestId: input.requestId,
           runId,
           model: resolvedModel.modelId,
-          errorName: error instanceof Error ? error.name : 'UnknownError',
-          errorMessage: error instanceof Error ? error.message.slice(0, 300) : 'Unknown stream error',
+          errorName: errorName(error),
+          errorMessage: redactDiagnostic(error),
         });
         return 'The Trip Agent could not finish this response. Please try again.';
       },
@@ -363,8 +409,8 @@ Rules:
       runId,
       agentKey: definition.agentKey,
       model: resolvedModel.modelId,
-      errorName: error instanceof Error ? error.name : 'UnknownError',
-      errorMessage: error instanceof Error ? error.message.slice(0, 500) : 'Unknown model error',
+      errorName: errorName(error),
+      errorMessage: redactDiagnostic(error),
     });
     if (!streamFinished) {
       await refundTripAgentQuota(input.actor.userId, input.requestId).catch(() => undefined);
@@ -372,7 +418,7 @@ Rules:
         status: 'refunded',
         latencyMs: Date.now() - startedAt,
         errorCode: 'MODEL_START_FAILED',
-        errorMessage: error instanceof Error ? error.message : 'Unknown model error',
+        errorMessage: redactDiagnostic(error),
       }).catch(() => undefined);
     }
     throw error;

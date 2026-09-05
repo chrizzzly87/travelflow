@@ -3,11 +3,13 @@ import { isToolUIPart } from 'ai';
 import {
     tripAgentChangeSetV1Schema,
     type TripAgentChangeSetV1,
+    type TripAgentHotelOption,
     type TripAgentMessage,
+    type TripAgentRouteAlternative,
 } from '../../shared/tripAgent';
 import type { TripAgentActivityStep } from './TripAgentActivityGroup';
 import type { TripAgentQuestionOption } from './TripAgentQuestionCard';
-import type { ToolPart } from '../ai-elements/tool';
+import type { DynamicToolUIPart, ToolUIPart } from 'ai';
 
 export type TripAgentMessageBlock =
     | { kind: 'text'; key: string; text: string }
@@ -16,7 +18,12 @@ export type TripAgentMessageBlock =
     | { kind: 'proposal-pending'; key: string }
     | { kind: 'proposal-failed'; key: string; detail?: string }
     | { kind: 'question'; key: string; question: string; options: TripAgentQuestionOption[]; allowCustom: boolean }
+    | { kind: 'hotels'; key: string; groups: Record<'low' | 'medium' | 'high', TripAgentHotelOption[]> }
+    | { kind: 'routes'; key: string; alternatives: TripAgentRouteAlternative[] }
     | { kind: 'source'; key: string; url: string; title: string };
+
+/** A tool call in a message, static or dynamic. */
+export type ToolPart = ToolUIPart | DynamicToolUIPart;
 
 export const resolveToolName = (part: ToolPart): string => (
     part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
@@ -48,6 +55,26 @@ export const asQuestion = (part: ToolPart): {
     });
     if (options.length < 2) return null;
     return { question: output.question, options, allowCustom: output.allowCustom !== false };
+};
+
+/** Structured stays or routes a delegated specialist returned. */
+export const asSpecialistResult = (part: ToolPart): {
+    groups?: Record<'low' | 'medium' | 'high', TripAgentHotelOption[]>;
+    alternatives?: TripAgentRouteAlternative[];
+} | null => {
+    const name = resolveToolName(part);
+    if (part.state !== 'output-available') return null;
+    if (name !== 'delegate_hotel_search' && name !== 'delegate_route_planning') return null;
+    const output = part.output as {
+        hotelOptions?: { groups?: unknown };
+        routeAlternatives?: unknown;
+    } | undefined;
+    const groups = output?.hotelOptions?.groups as Record<'low' | 'medium' | 'high', TripAgentHotelOption[]> | undefined;
+    const alternatives = Array.isArray(output?.routeAlternatives)
+        ? output.routeAlternatives as TripAgentRouteAlternative[]
+        : undefined;
+    if (!groups && !alternatives?.length) return null;
+    return { ...(groups ? { groups } : {}), ...(alternatives?.length ? { alternatives } : {}) };
 };
 
 export const asProposal = (part: ToolPart): TripAgentChangeSetV1 | null => {
@@ -135,17 +162,31 @@ export const buildTripAgentMessageBlocks = (
 
     message.parts.forEach((part, index) => {
         const key = `${message.id}-${index}`;
-        if (part.type === 'reasoning') {
-            const group = openActivity(key);
-            group.reasoningText = [group.reasoningText, part.text || ''].filter(Boolean).join('\n\n');
-            if (isStreaming && part.state === 'streaming') group.isStreaming = true;
-            return;
-        }
+        // Hidden reasoning is neither streamed nor stored any more; a part left
+        // in an old transcript is skipped rather than rendered.
+        if (part.type === 'reasoning') return;
         if (isToolUIPart(part)) {
             const proposal = asProposal(part);
             if (proposal) {
                 closeActivity();
                 blocks.push({ kind: 'proposal', key, changeSet: proposal });
+                return;
+            }
+            const specialist = asSpecialistResult(part);
+            if (specialist) {
+                // The step still shows in the activity row; the result gets a card.
+                const group = openActivity(key);
+                group.steps.push({
+                    key,
+                    name: humanizeToolName(resolveToolName(part)),
+                    state: part.state,
+                    detail: describeToolStep(part) || undefined,
+                });
+                closeActivity();
+                if (specialist.groups) blocks.push({ kind: 'hotels', key: `${key}-hotels`, groups: specialist.groups });
+                if (specialist.alternatives) {
+                    blocks.push({ kind: 'routes', key: `${key}-routes`, alternatives: specialist.alternatives });
+                }
                 return;
             }
             const question = asQuestion(part);
@@ -194,9 +235,11 @@ export const buildTripAgentMessageBlocks = (
     });
     closeActivity();
 
+    // A question is a decision the reviewer takes before judging changes, so it
+    // sits above any proposal that slipped into the same answer.
     const rank = (block: TripAgentMessageBlock): number => {
-        if (block.kind === 'proposal' || block.kind === 'proposal-pending' || block.kind === 'proposal-failed') return 1;
-        if (block.kind === 'question') return 2;
+        if (block.kind === 'question') return 1;
+        if (block.kind === 'proposal' || block.kind === 'proposal-pending' || block.kind === 'proposal-failed') return 2;
         return 0;
     };
     const ordered = [...blocks].sort((left, right) => rank(left) - rank(right));

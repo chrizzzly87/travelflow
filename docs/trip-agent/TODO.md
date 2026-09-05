@@ -123,6 +123,55 @@ Preview: [codex-trip-agent-collaborative-ai--travelflowapp.netlify.app](https://
 - [ ] #482 Admin transcripts, prompt management, telemetry, and rollout — schema/records exist; admin workspace and rollout dashboards remain.
 - [ ] #483 JourneySpec interoperability — blocked on PR #444.
 
+## Review findings (2026-09-04)
+
+- [x] Stop streaming and storing hidden reasoning, and remove the reasoning parts already stored.
+- [x] Keep raw provider and database messages out of client payloads; redact logs and run records centrally.
+- [x] Drop the browser Maps key fallback: grounding needs a dedicated server-side key.
+- [x] Enforce the approved-model list and deny provider data collection on the active OpenRouter path.
+- [x] Cap an interactive run below Netlify's 60 second synchronous limit and close runs left running.
+- [x] Rebuild proposal cards from the stored change-set status, not from the transcript.
+- [x] Restore per-operation review under the grouped rows.
+- [x] Attach the current planner selection to every message and replay a failed message's own context on retry.
+- [x] Give the panel dialog semantics: focus capture, focus trap, Escape, backdrop and focus restore.
+- [x] Reserve the floating-map inset on the logical side instead of disabling it for Persian and Urdu.
+- [x] Add the archive control to the chat history list.
+- [x] Remove the unused math, mermaid and syntax-highlighting packages and components.
+- [x] Correct the analytics table and localize the last hardcoded failure strings.
+- [x] Trim the release note and drop the superseded bare-`P` shortcut claim.
+- [x] Applied migrations `20260904120000`, `20260904130000` and `20260904140000` (owner ran them; `reverted_at` verified live). (verified locally against a throwaway Postgres; see `supabase/tests/` and `docs/SUPABASE_RUNBOOK.md`): editable-share and expiry checks, and a stale proposal that records its status instead of rolling it back.
+- [ ] Replay operations inside the locked transaction rather than writing a precomputed snapshot (#481).
+- [ ] Enable the panel for editable-share sessions once quota ownership for shared editors is decided (#484).
+- [ ] Registry-first Gateway routing with ZDR, once `AI_GATEWAY_API_KEY` exists (#481).
+- [ ] Normalized hotel and route cards (#485), admin workspace and telemetry (#482), JourneySpec (#483).
+- [ ] Deterministic fake Gateway/MCP browser E2E, plus TripView coverage for launcher locking, preview lifecycle, version adoption, mobile, focus and RTL.
+
+## Why the review findings happened
+
+Written up in [`docs/AI_AGENT_FEATURE_GUARDRAILS.md`](../AI_AGENT_FEATURE_GUARDRAILS.md).
+In short: a UI request was implemented without re-reading the constraint that
+forbade it; a debugging aid crossed a trust boundary without a redactor; a model
+switch dropped the guarantees the previous path carried; timeouts were raised
+without checking the platform ceiling; card state was rebuilt from the
+transcript instead of the record; and checklists were ticked from memory of the
+session rather than against the issue text.
+
+## Follow-up round (2026-09-04, second pass)
+
+- [x] A run asks or proposes, never both: `create_trip_proposal` defers while a question is open, `ask_traveler` defers once a proposal exists, and a question ranks above a proposal in the panel.
+- [x] Revert restores the trip snapshot from before the apply as a new version, instead of calling the planner's undo, which walks history entries that include view switches.
+- [x] The timeline canvas is keyed by an agent-change nonce and the preview flag, so a trip swapped in from outside the planner cannot leave the calendar showing the previous plan.
+- [x] Toast a revert with a Redo action, and let a closed card be reopened, adjusted and applied again (a re-apply adopts the recomputed trip locally, since the change set is no longer pending).
+- [x] Clear the sync conflict backup when its recovery banner is acted on, so the banner disappears with the decision.
+- [x] Mark a change set as reverted server-side, so a reload shows the card as reverted and can redo the applied version.
+- [x] Scope proposal superseding to the chat that produced it: a trip-wide sweep cancelled a collaborator's open review in another chat.
+- [x] Stop charging a daily run for answering the agent's own question; an ask-first flow otherwise costs two of three free runs.
+- [x] Shrink the panel to a bar and drop the backdrop on a phone while a preview is showing, so the previewed planner is visible.
+- [x] Link locally adopted versions (revert, redo, reapply) to their change set, so history entries name the proposal they came from.
+- [x] Give accounts with an unlimited plan allowance a daily ceiling (`TRIP_AGENT_DAILY_CEILING`, default 120); the reservation is refunded when the ceiling refuses a run.
+- [x] Accept the existing Maps key for grounding by owner decision, log which key source a run used, and record the trade-off.
+- [x] EN/DE copy: owner accepted the translations as they stand (2026-09-04).
+
 ## Production gates
 
 - [ ] Configure `AI_GATEWAY_API_KEY` on Netlify and validate approved model discovery/routing.

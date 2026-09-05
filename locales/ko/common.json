@@ -578,7 +578,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "메시지가 너무 깁니다",
       "TRIP_AGENT_QUOTA_EXCEEDED": "일일 한도에 도달했습니다",
       "TRIP_AGENT_NO_OP": "더 바꿀 것이 없습니다",
-      "TRIP_AGENT_STALE_PROPOSAL": "이 제안은 오래되었습니다"
+      "TRIP_AGENT_STALE_PROPOSAL": "이 제안은 오래되었습니다",
+      "TRIP_AGENT_DAILY_CEILING": "이 계정의 하루 한도에 도달했습니다"
     },
     "agentName": "Trip Agent",
     "messageFailed": "전송되지 않음",
@@ -669,7 +670,33 @@
     "previewShortcut": "P 키로 미리보기 전환",
     "appliedPartial": "변경 {requested}개 중 {count}개 적용 — 나머지는 더 이상 맞지 않았습니다",
     "superseded": "더 새로운 제안으로 대체되었습니다.",
-    "proposalFailed": "변경을 준비하지 못했습니다"
+    "proposalFailed": "변경을 준비하지 못했습니다",
+    "alsoUsingSelection": "선택한 항목도 사용: {labels}",
+    "previewFailed": "이 변경들은 함께 미리 볼 수 없습니다.",
+    "showOperations": "변경 {count}개 모두 보기",
+    "hideOperations": "개별 변경 숨기기",
+    "staysTitle": "찾은 숙소",
+    "staysDisclaimer": "가격과 예약 가능 여부는 실시간으로 확인하지 않습니다.",
+    "budget": {
+      "low": "저렴한 편",
+      "medium": "중간 가격대",
+      "high": "고급"
+    },
+    "openInMaps": "지도에서 {name} 열기",
+    "routesTitle": "경로 옵션",
+    "routeDistance": "{km} km",
+    "routeDuration": "{hours}시간",
+    "routeAsk": "이 옵션 요청",
+    "routeAskPrompt": "다음에 대한 변경을 제안해 주세요: {title}",
+    "revertLabel": "되돌림: {summary}",
+    "reviewAgain": "다시 검토",
+    "applyAgainCount": "변경 {count}개 다시 적용",
+    "reapplyLabel": "다시 적용됨: {summary}",
+    "revertToast": "여행이 이 변경 전 상태로 돌아갔습니다.",
+    "revertToastTitle": "변경 되돌림",
+    "redo": "다시 실행",
+    "revertedHint": "되돌림 — 다시 검토하거나 되돌릴 수 있습니다",
+    "reapplyUnavailable": "이 묶음은 여기서 다시 적용할 수 없습니다."
   },
   "storageNotice": {
     "tripsPrunedTitle": "기기 저장 공간이 가득 찼습니다",

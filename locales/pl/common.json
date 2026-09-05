@@ -576,7 +576,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "Ta wiadomość jest za długa",
       "TRIP_AGENT_QUOTA_EXCEEDED": "Osiągnięto dzienny limit",
       "TRIP_AGENT_NO_OP": "Nie ma już nic do zmiany",
-      "TRIP_AGENT_STALE_PROPOSAL": "Ta propozycja jest nieaktualna"
+      "TRIP_AGENT_STALE_PROPOSAL": "Ta propozycja jest nieaktualna",
+      "TRIP_AGENT_DAILY_CEILING": "Osiągnięto dzienny limit tego konta"
     },
     "agentName": "Trip Agent",
     "messageFailed": "Nie wysłano",
@@ -667,7 +668,33 @@
     "previewShortcut": "Naciśnij P, aby przełączyć podgląd",
     "appliedPartial": "Zastosowano {count} z {requested} zmian — reszta już nie pasowała",
     "superseded": "Zastąpiona nowszą propozycją.",
-    "proposalFailed": "Nie udało się przygotować zmian"
+    "proposalFailed": "Nie udało się przygotować zmian",
+    "alsoUsingSelection": "Używa też Twojego zaznaczenia: {labels}",
+    "previewFailed": "Tych zmian nie można pokazać razem.",
+    "showOperations": "Pokaż wszystkie zmiany ({count})",
+    "hideOperations": "Ukryj pojedyncze zmiany",
+    "staysTitle": "Znalezione noclegi",
+    "staysDisclaimer": "Ceny i dostępność nie są sprawdzane na żywo.",
+    "budget": {
+      "low": "Tańsze",
+      "medium": "Średnia półka",
+      "high": "Wyższa półka"
+    },
+    "openInMaps": "Otwórz {name} w Maps",
+    "routesTitle": "Warianty trasy",
+    "routeDistance": "{km} km",
+    "routeDuration": "{hours} godz.",
+    "routeAsk": "Poproś o ten wariant",
+    "routeAskPrompt": "Zaproponuj zmiany dla: {title}",
+    "revertLabel": "Cofnięto: {summary}",
+    "reviewAgain": "Przejrzyj ponownie",
+    "applyAgainCount": "Zastosuj {count} zmian ponownie",
+    "reapplyLabel": "Zastosowano ponownie: {summary}",
+    "revertToast": "Twoja podróż wróciła do stanu sprzed tej zmiany.",
+    "revertToastTitle": "Zmiana cofnięta",
+    "redo": "Ponów",
+    "revertedHint": "Cofnięte — możesz przejrzeć lub ponowić",
+    "reapplyUnavailable": "Tego zestawu nie można tu zastosować ponownie."
   },
   "storageNotice": {
     "tripsPrunedTitle": "Pamiec urzadzenia jest pelna",

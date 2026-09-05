@@ -2,7 +2,7 @@
 import React from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({
@@ -174,5 +174,244 @@ describe('TripAgentProposalCard superseding', () => {
 
         expect(screen.getByText('tripAgent.superseded')).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'tripAgent.preview' })).toBeNull();
+    });
+});
+
+describe('TripAgentProposalCard per-operation review', () => {
+    const twoOperationSet = {
+        ...changeSet,
+        operations: [
+            changeSet.operations[0],
+            {
+                id: 'op-2',
+                kind: 'move_item',
+                itemId: 'activity-1',
+                startDateOffset: 2,
+                rationale: 'Shifted by the removal',
+                targetLabel: 'Alfama walk',
+            },
+        ],
+    } as unknown as TripAgentChangeSetV1;
+
+    it('lets a single change inside a group be deselected', async () => {
+        const user = userEvent.setup();
+        applyTripAgentProposalMock.mockResolvedValue({
+            trip,
+            versionId: 'version-1',
+            status: 'applied_partial',
+            appliedOperationIds: ['op-1'],
+            noOpOperationIds: [],
+        });
+
+        render(<TripAgentProposalCard trip={trip} changeSet={twoOperationSet} onApplied={vi.fn()} />);
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.showOperations' }));
+        const checkboxes = screen.getAllByRole('checkbox');
+        await user.click(checkboxes[checkboxes.length - 1]);
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
+
+        await waitFor(() => expect(applyTripAgentProposalMock).toHaveBeenCalledWith(
+            'trip-1',
+            '4f1c9d5e-0000-4000-8000-000000000000',
+            ['op-1'],
+        ));
+    });
+});
+
+describe('TripAgentProposalCard revert', () => {
+    it('restores the trip as it stood before the apply, not the last history entry', async () => {
+        const user = userEvent.setup();
+        const onRevertAgentChange = vi.fn();
+        const appliedTrip = { ...trip, title: 'Portugal, revised' } as ITrip;
+        applyTripAgentProposalMock.mockResolvedValue({
+            trip: appliedTrip,
+            versionId: 'version-1',
+            status: 'applied',
+            appliedOperationIds: ['op-1'],
+            noOpOperationIds: [],
+        });
+
+        render(
+            <TripAgentProposalCard
+                trip={trip}
+                changeSet={changeSet}
+                onApplied={vi.fn()}
+                onRevertAgentChange={onRevertAgentChange}
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
+        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
+
+        expect(onRevertAgentChange).toHaveBeenCalledTimes(1);
+        const [{ trip: restored }] = onRevertAgentChange.mock.calls[0];
+        expect(restored.title).toBe('Portugal');
+        expect(restored.items.some((item: { id: string }) => item.id === 'activity-1')).toBe(true);
+    });
+
+    it('offers no revert until something was applied', () => {
+        render(
+            <TripAgentProposalCard
+                trip={trip}
+                changeSet={changeSet}
+                onApplied={vi.fn()}
+                onRevertAgentChange={vi.fn()}
+                serverStatus="applied"
+            />,
+        );
+
+        // Reloaded as applied: this session has no pre-apply snapshot to restore.
+        expect(screen.queryByRole('button', { name: 'tripAgent.revert' })).toBeNull();
+    });
+});
+
+describe('TripAgentProposalCard reopen and reapply', () => {
+    it('reopens an applied set and applies it again locally, without a second server call', async () => {
+        const user = userEvent.setup();
+        const onReapplyAgentChange = vi.fn();
+        applyTripAgentProposalMock.mockResolvedValue({
+            trip,
+            versionId: 'version-1',
+            status: 'applied',
+            appliedOperationIds: ['op-1'],
+            noOpOperationIds: [],
+        });
+
+        render(
+            <TripAgentProposalCard
+                trip={trip}
+                changeSet={changeSet}
+                onApplied={vi.fn()}
+                onRevertAgentChange={vi.fn()}
+                onReapplyAgentChange={onReapplyAgentChange}
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
+        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
+        expect(applyTripAgentProposalMock).toHaveBeenCalledTimes(1);
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyAgainCount' }));
+
+        // The change set is no longer pending on the server, so a reapply is a
+        // local adoption of the recomputed trip.
+        expect(applyTripAgentProposalMock).toHaveBeenCalledTimes(1);
+        expect(onReapplyAgentChange).toHaveBeenCalledTimes(1);
+        expect(onReapplyAgentChange.mock.calls[0][0].trip.items.some(
+            (item: { id: string }) => item.id === 'activity-1',
+        )).toBe(false);
+    });
+
+    it('hands the redo snapshot to the reverting caller', async () => {
+        const user = userEvent.setup();
+        const onRevertAgentChange = vi.fn();
+        const appliedTrip = { ...trip, title: 'Portugal, revised' } as ITrip;
+        applyTripAgentProposalMock.mockResolvedValue({
+            trip: appliedTrip,
+            versionId: 'version-1',
+            status: 'applied',
+            appliedOperationIds: ['op-1'],
+            noOpOperationIds: [],
+        });
+
+        render(
+            <TripAgentProposalCard
+                trip={trip}
+                changeSet={changeSet}
+                onApplied={vi.fn()}
+                onRevertAgentChange={onRevertAgentChange}
+            />,
+        );
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
+        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
+        await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
+
+        const [payload] = onRevertAgentChange.mock.calls[0];
+        expect(payload.trip.title).toBe('Portugal');
+        expect(payload.redoTrip.title).toBe('Portugal, revised');
+    });
+});
+
+describe('TripAgentProposalCard never traps the reviewer', () => {
+    const applyOnce = async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
+        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
+    };
+
+    beforeEach(() => {
+        applyTripAgentProposalMock.mockResolvedValue({
+            trip,
+            versionId: 'version-1',
+            status: 'applied',
+            appliedOperationIds: ['op-1'],
+            noOpOperationIds: [],
+        });
+    });
+
+    it('lets a reopened card be discarded again', async () => {
+        const user = userEvent.setup();
+        render(
+            <TripAgentProposalCard
+                trip={trip}
+                changeSet={changeSet}
+                onApplied={vi.fn()}
+                onReapplyAgentChange={vi.fn()}
+            />,
+        );
+
+        await applyOnce(user);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.discard' }));
+
+        expect(screen.getByText('tripAgent.discarded')).toBeTruthy();
+    });
+
+    it('offers redo and review on a reverted card', async () => {
+        const user = userEvent.setup();
+        const onReapplyAgentChange = vi.fn();
+        render(
+            <TripAgentProposalCard
+                trip={trip}
+                changeSet={changeSet}
+                onApplied={vi.fn()}
+                onRevertAgentChange={vi.fn()}
+                onReapplyAgentChange={onReapplyAgentChange}
+            />,
+        );
+
+        await applyOnce(user);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
+        expect(screen.getByText('tripAgent.revertedHint')).toBeTruthy();
+
+        await user.click(screen.getByRole('button', { name: 'tripAgent.redo' }));
+
+        expect(onReapplyAgentChange).toHaveBeenCalledTimes(1);
+        expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy();
+    });
+
+    it('explains rather than silently failing when a reapply has nowhere to go', async () => {
+        const user = userEvent.setup();
+        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} onApplied={vi.fn()} />);
+
+        await applyOnce(user);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(screen.getByRole('button', { name: 'tripAgent.applyAgainCount' }));
+
+        expect(screen.getByRole('alert').textContent).toContain('tripAgent.reapplyUnavailable');
+        // and the card can still be closed
+        await user.click(screen.getByRole('button', { name: 'tripAgent.discard' }));
+        expect(screen.getByText('tripAgent.discarded')).toBeTruthy();
     });
 });

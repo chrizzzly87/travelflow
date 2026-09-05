@@ -76,8 +76,10 @@ must arrive as a single new proposal, not a second competing one.
 
 `trip-agent-maps-mcp.ts` opens an HTTP MCP client against
 `https://mapstools.googleapis.com/mcp`, authenticated with
-`GOOGLE_MAPS_GROUNDING_API_KEY` or, when that is unset, the existing
-`VITE_GOOGLE_MAPS_API_KEY`.
+`GOOGLE_MAPS_GROUNDING_API_KEY` when set, otherwise the existing
+`VITE_GOOGLE_MAPS_API_KEY` (owner decision, 2026-09-04; the run logs which
+source it used). A shared browser key must be quota-capped and API-restricted in
+Google Cloud, because it is readable in the client bundle.
 
 That server exposes `search_places`, `compute_routes`, `resolve_names`,
 `resolve_maps_urls` and `lookup_weather`. Each specialist sees only its own
@@ -89,9 +91,8 @@ capability:
 With no usable key both return `status: "unavailable"` and say so in the chat;
 they never invent place or route facts. Neither specialist can touch the trip.
 
-A dedicated server-side key is still preferable: the browser key is meant to be
-referrer-restricted, and a restriction that blocks server calls turns grounding
-off silently (the chip will say `Unavailable`).
+A referrer restriction that blocks server calls turns grounding off silently —
+the step chip will read `Unavailable` rather than failing loudly.
 
 ## Trip changes
 
@@ -147,7 +148,47 @@ Tables: `trip_agent_threads`, `trip_agent_messages`, `trip_agent_runs`,
 collaborators; all mutations go through the service role.
 
 Free accounts get three requests per UTC day, reserved before model access and
-refunded when a run fails before producing anything.
+refunded when a run fails before producing anything. Answering a question the
+agent itself asked (`ask_traveler`) is a free continuation: the server checks
+whether the newest assistant message carries an open question and skips the
+reservation, so an ask-first flow does not cost two runs. The refund RPC only
+credits a ledger row it actually charged, so a free continuation cannot refund
+anything.
+
+Creating a proposal supersedes any pending proposal **in the same thread**, not
+across the trip: a collaborator's open review in another chat is left alone.
+
+A revert restores the pre-apply trip as a new version *and* marks the change set
+`reverted`. The change set keeps `applied_version_id`, so a redo works after a
+reload even when the browser no longer holds the applied snapshot.
+
+## Privacy and secrets
+
+The invariants below, and the review findings that produced them, are written up
+in [`docs/AI_AGENT_FEATURE_GUARDRAILS.md`](../AI_AGENT_FEATURE_GUARDRAILS.md).
+
+
+Hidden reasoning is never streamed (`sendReasoning: false`), never stored
+(stripped before persistence and again on read) and never rendered; the public
+plan the model writes as text is the only account of its thinking.
+
+Every diagnostic string — log line, run record, client payload — passes through
+`trip-agent-redaction.ts`, which strips keys, bearer tokens, JWTs, URLs and long
+opaque blobs and bounds the length. The browser receives a code and an authored
+sentence only; the redacted diagnostic stays in the server log beside the
+request id.
+
+On the OpenRouter path the request denies provider data collection and provider
+fallbacks, and the configured default model must appear in the administrator's
+approved list or it is not used. The Gateway path carries the same guarantee
+through `zeroDataRetention`.
+
+## Runtime limits
+
+Netlify terminates a synchronous function at 60 seconds, outside this code's
+error handling, so an interactive run is budgeted at 45 seconds
+(`INTERACTIVE_RUN_BUDGET_MS`) and always closes its own run record. Bootstrap
+additionally closes messages and runs left behind by a terminated function.
 
 ## Observability
 

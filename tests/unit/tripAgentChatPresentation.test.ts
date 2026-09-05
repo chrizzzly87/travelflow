@@ -18,7 +18,7 @@ const thread = (id: string, updatedAt: string, status: TripAgentThread['status']
 const NOW = Date.parse('2026-09-03T12:00:00Z');
 
 describe('buildTripAgentMessageBlocks', () => {
-    it('collapses a run of reasoning and tool parts into one activity block', () => {
+    it('collapses a run of tool parts into one activity block and ignores reasoning', () => {
         const message = {
             id: 'assistant-1',
             role: 'assistant',
@@ -37,10 +37,13 @@ describe('buildTripAgentMessageBlocks', () => {
         const activity = blocks[0];
         if (activity.kind !== 'activity') throw new Error('expected an activity block');
         expect(activity.steps.map((step) => step.name)).toEqual(['read trip context', 'delegate hotel search']);
-        expect(activity.reasoningText).toBe('Checking the route\n\nComparing stays');
+        // Hidden reasoning is neither streamed nor stored, and an old
+        // transcript that still carries it must not render it either.
+        expect(activity.reasoningText).toBe('');
     });
 
     it('keeps a proposal out of the activity block so it stays reviewable', () => {
+        // Only the tool call forms activity now; the reasoning part is dropped.
         const changeSet = {
             schemaVersion: 1,
             id: '4f1c9d5e-0000-4000-8000-000000000000',
@@ -74,7 +77,7 @@ describe('buildTripAgentMessageBlocks', () => {
 
         const blocks = buildTripAgentMessageBlocks(message, false);
 
-        expect(blocks.map((block) => block.kind)).toEqual(['activity', 'proposal']);
+        expect(blocks.map((block) => block.kind)).toEqual(['proposal']);
     });
 
     it('marks a failed tool call so the group can show it as a failure', () => {
@@ -174,7 +177,7 @@ describe('question blocks', () => {
         ],
     }) as unknown as TripAgentMessage;
 
-    it('renders the question after the answer and the review card', () => {
+    it('renders the question above any proposal, because it decides what to propose', () => {
         const blocks = buildTripAgentMessageBlocks(questionPart({
             kind: 'trip-agent-question',
             question: 'What should happen to the free days?',
@@ -185,7 +188,7 @@ describe('question blocks', () => {
             allowCustom: true,
         }), false);
 
-        expect(blocks.map((block) => block.kind)).toEqual(['text', 'proposal', 'question']);
+        expect(blocks.map((block) => block.kind)).toEqual(['text', 'question', 'proposal']);
     });
 
     it('ignores a malformed question instead of rendering an empty card', () => {
@@ -276,5 +279,104 @@ describe('failed proposal attempts', () => {
         ]), false);
 
         expect(blocks.map((block) => block.kind)).toEqual(['text', 'proposal']);
+    });
+});
+
+describe('question and proposal ordering', () => {
+    it('puts a question above a proposal that slipped into the same answer', () => {
+        const message = {
+            id: 'assistant-o',
+            role: 'assistant',
+            parts: [
+                {
+                    type: 'tool-create_trip_proposal',
+                    toolCallId: 'call-p',
+                    state: 'output-available',
+                    input: {},
+                    output: {
+                        kind: 'trip-agent-proposal',
+                        changeSet: {
+                            schemaVersion: 1,
+                            id: 'df1c9d5e-0000-4000-8000-000000000000',
+                            tripId: 'trip-1',
+                            threadId: 'ef1c9d5e-0000-4000-8000-000000000000',
+                            runId: 'ff1c9d5e-0000-4000-8000-000000000000',
+                            baseTripUpdatedAt: 10,
+                            summary: 'Remove a stop',
+                            operations: [{ id: 'op-1', kind: 'remove_item', itemId: 'city-1', rationale: 'x', targetLabel: 'Stop' }],
+                            sources: [],
+                            status: 'pending',
+                            selectedOperationIds: [],
+                            appliedVersionId: null,
+                            createdAt: '2026-09-04T10:00:00.000Z',
+                            appliedAt: null,
+                        },
+                    },
+                },
+                {
+                    type: 'tool-ask_traveler',
+                    toolCallId: 'call-q',
+                    state: 'output-available',
+                    input: {},
+                    output: {
+                        kind: 'trip-agent-question',
+                        question: 'What should happen to the free days?',
+                        options: [
+                            { id: 'a', label: 'Extend stays', prompt: 'Extend the stays.' },
+                            { id: 'b', label: 'Shorten the trip', prompt: 'Shorten the trip.' },
+                        ],
+                        allowCustom: true,
+                    },
+                },
+                { type: 'text', text: 'Here is what I suggest.' },
+            ],
+        } as unknown as TripAgentMessage;
+
+        expect(buildTripAgentMessageBlocks(message, false).map((block) => block.kind))
+            .toEqual(['text', 'question', 'proposal']);
+    });
+});
+
+describe('free continuation detection', () => {
+    // Mirrors the server rule: a message answering the agent's own question is
+    // part of the same request and must not consume a second daily run.
+    const assistantWithQuestion = {
+        id: 'assistant-q',
+        role: 'assistant',
+        parts: [{
+            type: 'tool-ask_traveler',
+            toolCallId: 'call-q',
+            state: 'output-available',
+            input: {},
+            output: {
+                kind: 'trip-agent-question',
+                question: 'What now?',
+                options: [
+                    { id: 'a', label: 'Extend', prompt: 'Extend.' },
+                    { id: 'b', label: 'Shorten', prompt: 'Shorten.' },
+                ],
+                allowCustom: true,
+            },
+        }],
+    } as unknown as TripAgentMessage;
+
+    const hasOpenQuestion = (message: TripAgentMessage): boolean => message.parts.some((part) => {
+        if (!part.type.startsWith('tool-') || !part.type.includes('ask_traveler')) return false;
+        const output = (part as { output?: { kind?: unknown } }).output;
+        return output?.kind === 'trip-agent-question';
+    });
+
+    it('recognises an answer to a question the agent asked', () => {
+        expect(hasOpenQuestion(assistantWithQuestion)).toBe(true);
+    });
+
+    it('does not treat an ordinary answer as a continuation', () => {
+        const plain = {
+            id: 'assistant-p',
+            role: 'assistant',
+            parts: [{ type: 'text', text: 'Here are three options.' }],
+        } as unknown as TripAgentMessage;
+
+        expect(hasOpenQuestion(plain)).toBe(false);
     });
 });

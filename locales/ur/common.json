@@ -345,7 +345,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "یہ پیغام بہت طویل ہے",
       "TRIP_AGENT_QUOTA_EXCEEDED": "روزانہ کی حد پوری ہو گئی",
       "TRIP_AGENT_NO_OP": "بدلنے کو کچھ باقی نہیں",
-      "TRIP_AGENT_STALE_PROPOSAL": "یہ تجویز پرانی ہو چکی ہے"
+      "TRIP_AGENT_STALE_PROPOSAL": "یہ تجویز پرانی ہو چکی ہے",
+      "TRIP_AGENT_DAILY_CEILING": "اس اکاؤنٹ کی یومیہ حد پوری ہو گئی"
     },
     "agentName": "Trip Agent",
     "messageFailed": "بھیجا نہیں گیا",
@@ -436,7 +437,33 @@
     "previewShortcut": "پیش منظر بدلنے کے لیے P دبائیں",
     "appliedPartial": "{requested} میں سے {count} تبدیلیاں لاگو ہوئیں — باقی اب فٹ نہیں تھیں",
     "superseded": "نئی تجویز نے اس کی جگہ لے لی۔",
-    "proposalFailed": "تبدیلیاں تیار نہیں ہو سکیں"
+    "proposalFailed": "تبدیلیاں تیار نہیں ہو سکیں",
+    "alsoUsingSelection": "آپ کا انتخاب بھی استعمال ہو رہا ہے: {labels}",
+    "previewFailed": "یہ تبدیلیاں ایک ساتھ نہیں دکھائی جا سکتیں۔",
+    "showOperations": "تمام {count} تبدیلیاں دکھائیں",
+    "hideOperations": "انفرادی تبدیلیاں چھپائیں",
+    "staysTitle": "ملنے والے قیام",
+    "staysDisclaimer": "قیمت اور دستیابی براہِ راست نہیں دیکھی جاتی۔",
+    "budget": {
+      "low": "کم بجٹ",
+      "medium": "درمیانہ",
+      "high": "اعلیٰ"
+    },
+    "openInMaps": "{name} کو Maps میں کھولیں",
+    "routesTitle": "راستے کے اختیارات",
+    "routeDistance": "{km} کلومیٹر",
+    "routeDuration": "{hours} گھنٹے",
+    "routeAsk": "یہ اختیار مانگیں",
+    "routeAskPrompt": "اس کے لیے تبدیلیاں تجویز کریں: {title}",
+    "revertLabel": "واپس لیا: {summary}",
+    "reviewAgain": "دوبارہ جائزہ",
+    "applyAgainCount": "{count} تبدیلیاں دوبارہ لاگو کریں",
+    "reapplyLabel": "دوبارہ لاگو: {summary}",
+    "revertToast": "آپ کا سفر اس تبدیلی سے پہلے والی حالت میں واپس آ گیا۔",
+    "revertToastTitle": "تبدیلی واپس لی گئی",
+    "redo": "دوبارہ کریں",
+    "revertedHint": "واپس لیا — دوبارہ جائزہ یا دوبارہ لاگو کر سکتے ہیں",
+    "reapplyUnavailable": "یہ سیٹ یہاں دوبارہ لاگو نہیں ہو سکتا۔"
   },
   "storageNotice": {
     "tripsPrunedTitle": "ڈیوائس کی اسٹوریج بھر گئی ہے",

@@ -578,7 +578,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "This message is too long",
       "TRIP_AGENT_QUOTA_EXCEEDED": "Daily limit reached",
       "TRIP_AGENT_NO_OP": "Nothing left to change",
-      "TRIP_AGENT_STALE_PROPOSAL": "This proposal is out of date"
+      "TRIP_AGENT_STALE_PROPOSAL": "This proposal is out of date",
+      "TRIP_AGENT_DAILY_CEILING": "Daily ceiling reached for this account"
     },
     "agentName": "Trip Agent",
     "messageFailed": "Not sent",
@@ -669,7 +670,33 @@
     "previewShortcut": "Press P to toggle the preview",
     "appliedPartial": "Applied {count} of {requested} changes — the rest no longer fit",
     "superseded": "Replaced by a newer proposal.",
-    "proposalFailed": "The changes could not be prepared"
+    "proposalFailed": "The changes could not be prepared",
+    "alsoUsingSelection": "Also using your selection: {labels}",
+    "previewFailed": "These changes cannot be previewed together.",
+    "showOperations": "Show all {count} changes",
+    "hideOperations": "Hide individual changes",
+    "staysTitle": "Stays found",
+    "staysDisclaimer": "Prices and availability are not checked live.",
+    "budget": {
+      "low": "Lower budget",
+      "medium": "Mid-range",
+      "high": "Higher budget"
+    },
+    "openInMaps": "Open {name} in Maps",
+    "routesTitle": "Route options",
+    "routeDistance": "{km} km",
+    "routeDuration": "{hours} h",
+    "routeAsk": "Ask for this option",
+    "routeAskPrompt": "Propose the changes for: {title}",
+    "revertLabel": "Reverted: {summary}",
+    "reviewAgain": "Review again",
+    "applyAgainCount": "Apply {count} changes again",
+    "reapplyLabel": "Reapplied: {summary}",
+    "revertToast": "Your plan is back as it was before this change.",
+    "revertToastTitle": "Change reverted",
+    "redo": "Redo",
+    "revertedHint": "Reverted — you can review or redo it",
+    "reapplyUnavailable": "This set cannot be applied again here."
   },
   "storageNotice": {
     "tripsPrunedTitle": "Device storage is full",

@@ -578,7 +578,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "Это сообщение слишком длинное",
       "TRIP_AGENT_QUOTA_EXCEEDED": "Дневной лимит достигнут",
       "TRIP_AGENT_NO_OP": "Менять больше нечего",
-      "TRIP_AGENT_STALE_PROPOSAL": "Это предложение устарело"
+      "TRIP_AGENT_STALE_PROPOSAL": "Это предложение устарело",
+      "TRIP_AGENT_DAILY_CEILING": "Достигнут дневной лимит этого аккаунта"
     },
     "agentName": "Trip Agent",
     "messageFailed": "Не отправлено",
@@ -669,7 +670,33 @@
     "previewShortcut": "P переключает предпросмотр",
     "appliedPartial": "Применено изменений: {count} из {requested} — остальные больше не подходили",
     "superseded": "Заменено более новым предложением.",
-    "proposalFailed": "Не удалось подготовить изменения"
+    "proposalFailed": "Не удалось подготовить изменения",
+    "alsoUsingSelection": "Также учитывается ваш выбор: {labels}",
+    "previewFailed": "Эти изменения нельзя показать вместе.",
+    "showOperations": "Показать все изменения ({count})",
+    "hideOperations": "Скрыть отдельные изменения",
+    "staysTitle": "Найденное жильё",
+    "staysDisclaimer": "Цены и наличие не проверяются в реальном времени.",
+    "budget": {
+      "low": "Бюджетно",
+      "medium": "Средний уровень",
+      "high": "Высокий уровень"
+    },
+    "openInMaps": "Открыть {name} в Картах",
+    "routesTitle": "Варианты маршрута",
+    "routeDistance": "{km} км",
+    "routeDuration": "{hours} ч",
+    "routeAsk": "Запросить этот вариант",
+    "routeAskPrompt": "Предложи изменения для: {title}",
+    "revertLabel": "Отменено: {summary}",
+    "reviewAgain": "Посмотреть снова",
+    "applyAgainCount": "Применить изменения снова: {count}",
+    "reapplyLabel": "Применено снова: {summary}",
+    "revertToast": "Поездка вернулась к состоянию до этого изменения.",
+    "revertToastTitle": "Изменение отменено",
+    "redo": "Вернуть",
+    "revertedHint": "Отменено — можно посмотреть снова или вернуть",
+    "reapplyUnavailable": "Этот набор нельзя применить здесь повторно."
   },
   "storageNotice": {
     "tripsPrunedTitle": "Память устройства заполнена",

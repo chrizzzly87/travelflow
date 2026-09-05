@@ -578,7 +578,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "Questo messaggio è troppo lungo",
       "TRIP_AGENT_QUOTA_EXCEEDED": "Limite giornaliero raggiunto",
       "TRIP_AGENT_NO_OP": "Non resta nulla da cambiare",
-      "TRIP_AGENT_STALE_PROPOSAL": "Questa proposta non è più aggiornata"
+      "TRIP_AGENT_STALE_PROPOSAL": "Questa proposta non è più aggiornata",
+      "TRIP_AGENT_DAILY_CEILING": "Limite giornaliero raggiunto per questo account"
     },
     "agentName": "Trip Agent",
     "messageFailed": "Non inviato",
@@ -669,7 +670,33 @@
     "previewShortcut": "Premi P per alternare l’anteprima",
     "appliedPartial": "Applicate {count} modifiche su {requested} — il resto non era più valido",
     "superseded": "Sostituita da una proposta più recente.",
-    "proposalFailed": "Non è stato possibile preparare le modifiche"
+    "proposalFailed": "Non è stato possibile preparare le modifiche",
+    "alsoUsingSelection": "Usa anche la tua selezione: {labels}",
+    "previewFailed": "Queste modifiche non possono essere viste insieme.",
+    "showOperations": "Mostra tutte le {count} modifiche",
+    "hideOperations": "Nascondi le singole modifiche",
+    "staysTitle": "Alloggi trovati",
+    "staysDisclaimer": "Prezzi e disponibilità non sono verificati in tempo reale.",
+    "budget": {
+      "low": "Economico",
+      "medium": "Fascia media",
+      "high": "Fascia alta"
+    },
+    "openInMaps": "Apri {name} in Maps",
+    "routesTitle": "Opzioni di percorso",
+    "routeDistance": "{km} km",
+    "routeDuration": "{hours} h",
+    "routeAsk": "Chiedi questa opzione",
+    "routeAskPrompt": "Proponi le modifiche per: {title}",
+    "revertLabel": "Annullato: {summary}",
+    "reviewAgain": "Rivedi",
+    "applyAgainCount": "Applica di nuovo {count} modifiche",
+    "reapplyLabel": "Riapplicato: {summary}",
+    "revertToast": "Il viaggio è tornato com’era prima di questa modifica.",
+    "revertToastTitle": "Modifica annullata",
+    "redo": "Ripristina",
+    "revertedHint": "Annullato — puoi rivederlo o ripristinarlo",
+    "reapplyUnavailable": "Questo gruppo non può essere applicato di nuovo qui."
   },
   "storageNotice": {
     "tripsPrunedTitle": "La memoria del dispositivo e piena",

@@ -40,7 +40,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { useConnectivityStatus } from '../hooks/useConnectivityStatus';
 import { useSyncStatus } from '../hooks/useSyncStatus';
-import { getLatestConflictBackupForTrip } from '../services/offlineChangeQueue';
+import { getLatestConflictBackupForTrip, resolveConflictBackupsForTrip } from '../services/offlineChangeQueue';
 import { loadLazyComponentWithRecovery } from '../services/lazyImportRecovery';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useDeferredMapBootstrap } from './tripview/useDeferredMapBootstrap';
@@ -164,6 +164,8 @@ const TripHistoryModal = lazyWithRecovery('TripHistoryModal', () =>
 );
 
 import { readTripAgentOpenState, writeTripAgentOpenState } from './trip-agent/tripAgentPanelState';
+
+const TRIP_AGENT_PANEL_INSET_PX = 444;
 
 const TripAgentPanel = lazyWithRecovery('TripAgentPanel', () =>
     import('./trip-agent/TripAgentPanel').then((module) => ({ default: module.TripAgentPanel }))
@@ -415,12 +417,15 @@ interface TripViewProps {
     trip: ITrip;
     onUpdateTrip: (updatedTrip: ITrip, options?: { persist?: boolean; preserveUpdatedAt?: boolean }) => void;
     onCommitState?: (updatedTrip: ITrip, view: IViewSettings, options?: { replace?: boolean; label?: string; adminOverride?: boolean }) => void;
-    onAdoptAgentTripVersion?: (input: { trip: ITrip; versionId: string; label: string }) => void;
+    onAdoptAgentTripVersion?: (input: { trip: ITrip; versionId: string; label: string; changeSetId?: string }) => void;
     /** Set while the Trip Agent previews a proposal in the planner. */
     agentPreviewTrip?: ITrip | null;
     /** The saved trip, unchanged by an active preview. */
     agentCanonicalTrip?: ITrip;
     onAgentPreviewTrip?: (trip: ITrip | null) => void;
+    /** Bumped when the agent replaces the trip, to refresh the planner surface. */
+    agentSurfaceNonce?: number;
+    onAgentTripChanged?: () => void;
     onOpenManager: () => void;
     onOpenSettings: () => void;
     initialViewSettings?: IViewSettings;
@@ -977,6 +982,8 @@ const useTripViewRender = ({
     agentPreviewTrip,
     agentCanonicalTrip,
     onAgentPreviewTrip,
+    agentSurfaceNonce = 0,
+    onAgentTripChanged,
     onOpenManager,
     onOpenSettings,
     initialViewSettings,
@@ -1671,6 +1678,9 @@ const useTripViewRender = ({
     const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
     const [selectedCityIds, setSelectedCityIds] = useState<string[]>([]);
     const [isTripAgentOpen, setIsTripAgentOpen] = useState(() => readTripAgentOpenState());
+    // Hides the recovery banner in this session as soon as the choice is made,
+    // without waiting for the next sync snapshot to report the cleared backup.
+    const [resolvedConflictTripId, setResolvedConflictTripId] = useState<string | null>(null);
     const cityColorPaletteId = trip.cityColorPaletteId || DEFAULT_CITY_COLOR_PALETTE_ID;
     const mapColorMode = normalizeMapColorMode(trip.mapColorMode);
     const allowMapColorModeControls = useMemo(
@@ -1871,6 +1881,9 @@ const useTripViewRender = ({
                 { label: 'Data: Restored server backup' }
             );
         }
+        // The decision is made, so the backup — and the banner offering it — goes.
+        resolveConflictBackupsForTrip(trip.id);
+        setResolvedConflictTripId(trip.id);
         showToast(t('connectivity.toast.serverBackupRestored'), {
             tone: 'neutral',
             title: t('connectivity.toast.title'),
@@ -2907,8 +2920,9 @@ const useTripViewRender = ({
     const showOwnedTripConnectivityStatus = !shareStatus && !isExamplePreview && !isAdminFallbackView;
     const latestConflictBackupEntry = useMemo(() => {
         if (!showOwnedTripConnectivityStatus) return null;
+        if (resolvedConflictTripId === trip.id) return null;
         return getLatestConflictBackupForTrip(trip.id);
-    }, [showOwnedTripConnectivityStatus, syncSnapshot.hasConflictBackups, syncSnapshot.lastRunAt, trip.id]);
+    }, [resolvedConflictTripId, showOwnedTripConnectivityStatus, syncSnapshot.hasConflictBackups, syncSnapshot.lastRunAt, trip.id]);
     const isAdminSession = access?.role === 'admin';
     const ownerSummary = useMemo(() => {
         const ownerUsername = tripAccess?.ownerUsername?.trim() || null;
@@ -2980,6 +2994,10 @@ const useTripViewRender = ({
 
     const timelineCanvas = (
         <TripTimelineCanvas
+            // A trip replaced from outside the planner (agent apply, revert, or a
+            // preview toggle) rebuilds the canvas: its day geometry is measured,
+            // and a swapped-in trip alone left the calendar showing the old one.
+            key={`timeline-${agentSurfaceNonce}-${agentPreviewTrip ? 'preview' : 'live'}`}
             timelineMode={timelineMode}
             timelineView={timelineView}
             trip={displayTrip}
@@ -3040,6 +3058,24 @@ const useTripViewRender = ({
         || !canEdit
         || access?.entitlements.canUseTripAgent === false
         || !onAdoptAgentTripVersion;
+    // The panel sits at the logical end, which is the left edge in Persian and
+    // Urdu; the floating map reserves that side instead of being switched off.
+    const isRtlAppLanguage = appLanguage === 'fa' || appLanguage === 'ur';
+    /**
+     * Adopts a trip the agent panel produced locally (a revert, a redo, or a
+     * re-apply of a reviewed set) as one new version, and refreshes the planner
+     * surface so the calendar rebuilds its measured geometry.
+     */
+    const adoptAgentTrip = useCallback((nextTrip: ITrip, label: string, changeSetId?: string) => {
+        onAdoptAgentTripVersion?.({
+            trip: { ...nextTrip, updatedAt: Date.now() },
+            versionId: '',
+            label,
+            changeSetId,
+        });
+        onAgentTripChanged?.();
+    }, [onAdoptAgentTripVersion, onAgentTripChanged]);
+
     const openTripAgent = useCallback(() => {
         trackEvent('trip_agent__launcher--open', {
             trip_id: trip.id,
@@ -3372,7 +3408,8 @@ const useTripViewRender = ({
                         onSidebarResizeKeyDown={handleSidebarResizeKeyDown}
                         onDetailsResizeKeyDown={handleDetailsResizeKeyDown}
                         onTimelineResizeKeyDown={handleTimelineResizeKeyDown}
-                        floatingOverlayRightInset={isTripAgentOpen && appLanguage !== 'fa' && appLanguage !== 'ur' ? 444 : 0}
+                        floatingOverlayRightInset={isTripAgentOpen && !isRtlAppLanguage ? TRIP_AGENT_PANEL_INSET_PX : 0}
+                        floatingOverlayLeftInset={isTripAgentOpen && isRtlAppLanguage ? TRIP_AGENT_PANEL_INSET_PX : 0}
                     />
                     {!isTripAgentOpen && (
                         <button
@@ -3408,9 +3445,31 @@ const useTripViewRender = ({
                                     setIsTripAgentOpen(false);
                                     writeTripAgentOpenState(false);
                                 }}
-                                onAdoptCommittedTripVersion={onAdoptAgentTripVersion}
+                                onAdoptCommittedTripVersion={(input) => {
+                                    onAdoptAgentTripVersion?.(input);
+                                    onAgentTripChanged?.();
+                                }}
                                 onPreviewTrip={onAgentPreviewTrip}
-                                onRevertLastChange={() => { navigateHistory('undo'); }}
+                                onRevertAgentChange={({ trip: previousTrip, redoTrip, label, redoLabel, changeSetId }) => {
+                                    // Not an undo: history also holds view changes, so
+                                    // stepping back would revert whatever happened last
+                                    // rather than this change set. The snapshot from
+                                    // before the apply is restored as a new version.
+                                    adoptAgentTrip(previousTrip, label, changeSetId);
+                                    showToast(t('tripAgent.revertToast'), {
+                                        tone: 'neutral',
+                                        title: t('tripAgent.revertToastTitle'),
+                                        iconVariant: 'undo',
+                                        disableDefaultUndo: true,
+                                        action: {
+                                            label: t('tripAgent.redo'),
+                                            onClick: () => adoptAgentTrip(redoTrip, redoLabel, changeSetId),
+                                        },
+                                    });
+                                }}
+                                onReapplyAgentChange={({ trip: nextTrip, label, changeSetId }) => {
+                                    adoptAgentTrip(nextTrip, label, changeSetId);
+                                }}
                             />
                         </Suspense>
                     )}
@@ -3530,6 +3589,7 @@ const useTripViewRender = ({
 
 export const TripView: React.FC<TripViewProps> = (props) => {
     const [agentPreviewTrip, setAgentPreviewTrip] = useState<ITrip | null>(null);
+    const [agentSurfaceNonce, setAgentSurfaceNonce] = useState(0);
 
     // The preview swaps the rendered trip, so editing is paused until it ends.
     return useTripViewRender({
@@ -3539,5 +3599,7 @@ export const TripView: React.FC<TripViewProps> = (props) => {
         agentPreviewTrip,
         agentCanonicalTrip: props.trip,
         onAgentPreviewTrip: setAgentPreviewTrip,
+        agentSurfaceNonce,
+        onAgentTripChanged: () => setAgentSurfaceNonce((current) => current + 1),
     });
 };

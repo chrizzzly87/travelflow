@@ -17,15 +17,19 @@ import {
   listTripAgentThreads,
   loadEditableTrip,
   loadTripAgentChangeSet,
+  loadTripAgentChangeSetStatuses,
   loadTripAgentMessages,
   persistTripAgentMessage,
   rejectTripAgentChangeSet,
+  revertTripAgentChangeSet,
   refundTripAgentQuota,
   reserveTripAgentQuota,
   titleTripAgentThreadFromPrompt,
 } from '../edge-lib/trip-agent-store.ts';
 import { streamTripAgentResponse } from '../edge-lib/trip-agent-runtime.ts';
 import { getBearerToken, verifySupabaseUser } from '../edge-lib/ai-generate-guard.ts';
+import { errorName, redactDiagnostic } from '../edge-lib/trip-agent-redaction.ts';
+import { readEnv } from '../edge-lib/ai-provider-runtime.ts';
 
 const JSON_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -36,6 +40,13 @@ const json = (status: number, payload: unknown): Response =>
   new Response(JSON.stringify(payload), { status, headers: JSON_HEADERS });
 
 const uuidSchema = z.string().uuid();
+
+/**
+ * Hard ceiling for accounts whose plan grants an unlimited daily allowance.
+ * Cost and abuse protection, not packaging: `TRIP_AGENT_DAILY_CEILING` raises or
+ * lowers it per environment.
+ */
+const DAILY_RUN_CEILING = Number.parseInt(readEnv('TRIP_AGENT_DAILY_CEILING') || '', 10) || 120;
 const tripIdSchema = z.string().trim().min(1).max(160);
 
 interface TripAgentLogContext {
@@ -45,9 +56,7 @@ interface TripAgentLogContext {
   requestId?: string;
 }
 
-const boundedErrorMessage = (error: unknown): string => (
-  error instanceof Error ? error.message.slice(0, 300) : 'Unknown Trip Agent error.'
-);
+const boundedErrorMessage = (error: unknown): string => redactDiagnostic(error) || 'Unknown Trip Agent error.';
 
 export interface TripAgentFailure {
   status: number;
@@ -71,17 +80,39 @@ export const classifyTripAgentFailure = (error: unknown): TripAgentFailure => {
   if (has('is not configured')) return { status: 503, code: 'TRIP_AGENT_NOT_CONFIGURED', error: 'Trip Agent is not configured on this environment.' };
   if (has('thread not found')) return { status: 404, code: 'TRIP_AGENT_THREAD_NOT_FOUND', error: 'This chat is no longer available.' };
   if (has('too large')) return { status: 413, code: 'TRIP_AGENT_PAYLOAD_TOO_LARGE', error: 'This message is too large to process.' };
+  if (has('DAILY_CEILING')) return { status: 429, code: 'TRIP_AGENT_DAILY_CEILING', error: 'This account has reached today\'s Trip Agent ceiling.' };
   return { status: 502, code: 'TRIP_AGENT_REQUEST_FAILED', error: 'Trip Agent could not complete this request.' };
 };
 
 const errorResponse = (error: unknown, context: TripAgentLogContext): Response => {
   const failure = classifyTripAgentFailure(error);
+  // The browser gets a code and an authored sentence. Provider and database
+  // messages quote credentials, URLs and prompt fragments, so the diagnostic
+  // stays in the (redacted) server log next to the request id.
   return json(failure.status, {
     code: failure.code,
     error: failure.error,
-    detail: boundedErrorMessage(error),
     ...(context.requestId ? { requestId: context.requestId } : {}),
   });
+};
+
+/**
+ * True when the newest assistant message ends with an unanswered question, so
+ * the message being sent is the reply to it rather than a new request.
+ */
+const isAnswerToOpenQuestion = async (threadId: string): Promise<boolean> => {
+  try {
+    const messages = await loadTripAgentMessages(threadId);
+    const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
+    if (!lastAssistant) return false;
+    return lastAssistant.parts.some((part) => {
+      if (!part.type.startsWith('tool-') || !part.type.includes('ask_traveler')) return false;
+      const output = (part as { output?: { kind?: unknown } }).output;
+      return output?.kind === 'trip-agent-question';
+    });
+  } catch {
+    return false;
+  }
 };
 
 const authenticate = async (request: Request) => {
@@ -120,10 +151,21 @@ const bodySchema = z.discriminatedUnion('action', [
     selectedOperationIds: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
   }).strict(),
   z.object({ action: z.literal('reject'), tripId: tripIdSchema, changeSetId: uuidSchema }).strict(),
+  z.object({ action: z.literal('revert'), tripId: tripIdSchema, changeSetId: uuidSchema }).strict(),
 ]);
+
+/** Editable-share token presented by the planner, if any. */
+const readShareToken = (request: Request): string | null => {
+  const header = request.headers.get('x-trip-share-token');
+  if (header && header.trim().length <= 200) return header.trim();
+  const url = new URL(request.url);
+  const param = url.searchParams.get('shareToken');
+  return param && param.length <= 200 ? param : null;
+};
 
 export default async (request: Request) => {
   const startedAt = Date.now();
+  const shareToken = readShareToken(request);
   let logContext: TripAgentLogContext = {
     action: request.method === 'GET' ? 'bootstrap' : 'unknown',
   };
@@ -135,7 +177,7 @@ export default async (request: Request) => {
       const tripId = tripIdSchema.parse(url.searchParams.get('tripId'));
       const requestedThreadId = url.searchParams.get('threadId');
       logContext = { action: 'bootstrap', tripId, threadId: requestedThreadId || undefined };
-      await loadEditableTrip(tripId, actor.userId);
+      await loadEditableTrip(tripId, actor.userId, shareToken);
       const threads = await listTripAgentThreads(tripId);
       const currentThread = requestedThreadId
         ? threads.find((thread) => thread.id === requestedThreadId)
@@ -146,11 +188,19 @@ export default async (request: Request) => {
           console.info('[trip-agent] closed stale streams', { ...logContext, threadId: currentThread.id, aborted });
         }
       }
-      const [messages, quota] = await Promise.all([
+      const [messages, quota, changeSets] = await Promise.all([
         currentThread ? loadTripAgentMessages(currentThread.id) : Promise.resolve([]),
         getTripAgentQuota(actor.userId),
+        currentThread ? loadTripAgentChangeSetStatuses(currentThread.id) : Promise.resolve([]),
       ]);
-      return json(200, { actor, threads, currentThreadId: currentThread?.id || null, messages, quota });
+      return json(200, {
+        actor,
+        threads,
+        currentThreadId: currentThread?.id || null,
+        messages,
+        quota,
+        changeSets,
+      });
     }
 
     if (request.method !== 'POST') return json(405, { error: 'Method not allowed.' });
@@ -161,7 +211,7 @@ export default async (request: Request) => {
       ...('threadId' in body ? { threadId: body.threadId } : {}),
       ...('requestId' in body ? { requestId: body.requestId } : {}),
     };
-    const canonical = await loadEditableTrip(body.tripId, actor.userId);
+    const canonical = await loadEditableTrip(body.tripId, actor.userId, shareToken);
 
     if (body.action === 'createThread') {
       return json(201, { thread: await createTripAgentThread(body.tripId, actor.userId) });
@@ -169,6 +219,12 @@ export default async (request: Request) => {
     if (body.action === 'archiveThread') {
       await assertThreadInTrip(body.threadId, body.tripId);
       await archiveTripAgentThread(body.threadId, body.tripId);
+      return json(200, { ok: true });
+    }
+    if (body.action === 'revert') {
+      await loadTripAgentChangeSet(body.changeSetId, body.tripId);
+      await revertTripAgentChangeSet(body.changeSetId, body.tripId);
+      console.info('[trip-agent] change set reverted', { ...logContext, changeSetId: body.changeSetId });
       return json(200, { ok: true });
     }
     if (body.action === 'reject') {
@@ -188,6 +244,7 @@ export default async (request: Request) => {
         selectedOperationIds: replay.appliedOperationIds,
         trip: replay.trip,
         view: canonical.view,
+        shareToken,
       });
       if (replay.skippedOperations.length > 0) {
         console.info('[trip-agent] apply skipped stale operations', {
@@ -205,9 +262,30 @@ export default async (request: Request) => {
     }
 
     await assertThreadInTrip(body.threadId, body.tripId);
-    const quota = await reserveTripAgentQuota(actor.userId, body.requestId, body.tripId);
+    // Answering a question the agent itself asked is part of the same request:
+    // charging for it would make an ask-first flow cost two of three free runs.
+    const isFreeContinuation = await isAnswerToOpenQuestion(body.threadId);
+    const quota = isFreeContinuation
+      ? { allowed: true, remaining: null, used: 0, limit: null, resetsAt: new Date().toISOString(), enabled: true }
+      : await reserveTripAgentQuota(actor.userId, body.requestId, body.tripId);
     if (!quota.allowed) {
       return json(429, { code: 'TRIP_AGENT_QUOTA_EXCEEDED', error: 'Daily Trip Agent limit reached.', quota });
+    }
+    // Entitlements can grant an unlimited daily allowance, which left paid
+    // accounts with no ceiling at all. This one is about cost and abuse, not
+    // packaging, so it applies whenever the plan sets no limit of its own.
+    if (quota.limit === null && quota.used > DAILY_RUN_CEILING) {
+      await refundTripAgentQuota(actor.userId, body.requestId).catch(() => undefined);
+      console.warn('[trip-agent] daily ceiling reached', {
+        ...logContext,
+        used: quota.used,
+        ceiling: DAILY_RUN_CEILING,
+      });
+      return json(429, {
+        code: 'TRIP_AGENT_DAILY_CEILING',
+        error: 'This account has reached today\'s Trip Agent ceiling.',
+        quota,
+      });
     }
     const userMessage = {
       ...(body.message as TripAgentMessage),
@@ -227,11 +305,13 @@ export default async (request: Request) => {
         contextRefs: body.contextRefs,
       });
     } catch (error) {
-      await refundTripAgentQuota(actor.userId, body.requestId).catch(() => undefined);
+      if (!isFreeContinuation) {
+        await refundTripAgentQuota(actor.userId, body.requestId).catch(() => undefined);
+      }
       console.error('[trip-agent] user message persistence failed', {
         ...logContext,
         quotaRefunded: true,
-        errorName: error instanceof Error ? error.name : 'UnknownError',
+        errorName: errorName(error),
         errorMessage: boundedErrorMessage(error),
       });
       throw new Error(`TRIP_AGENT_PERSISTENCE_FAILED: ${boundedErrorMessage(error)}`);
@@ -260,7 +340,7 @@ export default async (request: Request) => {
       code: failure.code,
       status: failure.status,
       durationMs: Date.now() - startedAt,
-      errorName: error instanceof Error ? error.name : 'UnknownError',
+      errorName: errorName(error),
       errorMessage: boundedErrorMessage(error),
     });
     return errorResponse(error, logContext);

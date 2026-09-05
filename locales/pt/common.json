@@ -578,7 +578,8 @@
       "TRIP_AGENT_PAYLOAD_TOO_LARGE": "Esta mensagem é longa demais",
       "TRIP_AGENT_QUOTA_EXCEEDED": "Limite diário atingido",
       "TRIP_AGENT_NO_OP": "Não resta nada a mudar",
-      "TRIP_AGENT_STALE_PROPOSAL": "Esta proposta está desatualizada"
+      "TRIP_AGENT_STALE_PROPOSAL": "Esta proposta está desatualizada",
+      "TRIP_AGENT_DAILY_CEILING": "Limite diário atingido para esta conta"
     },
     "agentName": "Trip Agent",
     "messageFailed": "Não enviado",
@@ -669,7 +670,33 @@
     "previewShortcut": "Pressione P para alternar a prévia",
     "appliedPartial": "{count} de {requested} mudanças aplicadas — o resto não se encaixava mais",
     "superseded": "Substituída por uma proposta mais recente.",
-    "proposalFailed": "Não foi possível preparar as mudanças"
+    "proposalFailed": "Não foi possível preparar as mudanças",
+    "alsoUsingSelection": "Também usa sua seleção: {labels}",
+    "previewFailed": "Estas mudanças não podem ser pré-visualizadas juntas.",
+    "showOperations": "Ver as {count} mudanças",
+    "hideOperations": "Ocultar mudanças individuais",
+    "staysTitle": "Hospedagens encontradas",
+    "staysDisclaimer": "Preços e disponibilidade não são verificados ao vivo.",
+    "budget": {
+      "low": "Econômico",
+      "medium": "Intermediário",
+      "high": "Superior"
+    },
+    "openInMaps": "Abrir {name} no Maps",
+    "routesTitle": "Opções de rota",
+    "routeDistance": "{km} km",
+    "routeDuration": "{hours} h",
+    "routeAsk": "Pedir esta opção",
+    "routeAskPrompt": "Proponha as mudanças para: {title}",
+    "revertLabel": "Desfeito: {summary}",
+    "reviewAgain": "Revisar de novo",
+    "applyAgainCount": "Aplicar {count} mudanças de novo",
+    "reapplyLabel": "Reaplicado: {summary}",
+    "revertToast": "Sua viagem voltou ao estado anterior.",
+    "revertToastTitle": "Mudança desfeita",
+    "redo": "Refazer",
+    "revertedHint": "Desfeito — você pode revisar ou refazer",
+    "reapplyUnavailable": "Este conjunto não pode ser aplicado de novo aqui."
   },
   "storageNotice": {
     "tripsPrunedTitle": "O armazenamento do dispositivo esta cheio",
