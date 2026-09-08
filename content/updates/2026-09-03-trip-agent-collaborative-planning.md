@@ -39,6 +39,7 @@ summary: "Trip Agent brings shared, context-aware planning into each trip while 
 - [ ] [Internal] 🔌 Flat wire schema for trip-change operations plus a typed converter and unknown-target validation, because function-calling models cannot emit the internal discriminated union.
 - [ ] [Internal] 🎚️ Model resolution follows the approved app-wide default, with OpenRouter reasoning effort, data-collection denial and a run budget under Netlify's 60 second synchronous limit.
 - [ ] [Internal] 🪵 Central redaction for logs, run records and client payloads; reasoning parts are stripped before persistence and on read.
+- [ ] [Internal] 🔐 Provider transport failures propagate without retrying the original request outside its privacy policy; malformed request bodies fail before network access.
 - [ ] [Internal] 🧭 Allowlisted specialist boundaries for grounded stay and route research, with an explicit unavailable state when a server-side Maps grounding key is missing.
 - [ ] [Internal] 🧪 Regression coverage for typed operations, wire conversion, redaction, mention parsing, change grouping and the preview-to-apply flow, plus a read-only dry-run script that replays a turn against a real trip.
 - [ ] [Internal] 🧱 Netlify build on Node 22 with a 4 GB heap; dropped the math, mermaid and syntax-highlighting markdown packages that the chat never used.

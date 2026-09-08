@@ -166,14 +166,17 @@ export const applyOpenRouterPrivacy = (body: Record<string, unknown>): Record<st
 });
 
 export const withOpenRouterRequestPolicy = (effort: string): typeof fetch => async (input, init) => {
-  if (!init?.body || typeof init.body !== 'string') return fetch(input, init);
-  try {
-    const parsed = JSON.parse(init.body) as Record<string, unknown>;
-    const body = applyOpenRouterPrivacy(applyOpenRouterReasoning(parsed, effort));
-    return await fetch(input, { ...init, body: JSON.stringify(body) });
-  } catch {
-    return await fetch(input, init);
+  // A transport failure must propagate to the SDK. Retrying the original body
+  // here both duplicates a potentially billed call and drops privacy controls.
+  if (!init?.body || typeof init.body !== 'string') {
+    throw new Error('TRIP_AGENT_INVALID_PROVIDER_BODY');
   }
+  const parsed: unknown = JSON.parse(init.body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('TRIP_AGENT_INVALID_PROVIDER_BODY');
+  }
+  const body = applyOpenRouterPrivacy(applyOpenRouterReasoning(parsed as Record<string, unknown>, effort));
+  return fetch(input, { ...init, body: JSON.stringify(body) });
 };
 
 /** True when the configured default may be used as-is. */
