@@ -20,4 +20,14 @@ describe('components/TripView runtime ordering', () => {
         expect(viewportStateIndex).toBeLessThan(paywallHandlerIndex);
         expect(viewportStateIndex).toBeLessThan(pendingAuthHandlerIndex);
     });
+
+    it('passes the declared generation orchestration value into abort-and-retry checks', () => {
+        const source = readFileSync(
+            resolve(process.cwd(), 'components/TripView.tsx'),
+            'utf8',
+        );
+
+        expect(source).toContain('latestAttemptOrchestration: latestGenerationAttemptOrchestration');
+        expect(source).not.toMatch(/^\s*latestAttemptOrchestration,\s*$/m);
+    });
 });

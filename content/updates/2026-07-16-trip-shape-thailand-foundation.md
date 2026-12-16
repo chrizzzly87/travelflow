@@ -51,3 +51,6 @@ summary: "A route-first Thailand planner compares trusted trip concepts before o
 - [ ] [Internal] 🧭 Expanded the zero-AI Thailand catalogue to twenty-seven route templates so every supported city has a directly selectable city-break concept with explicit highlights and tradeoffs.
 - [ ] [Internal] 🏘️ Added source-backed, candid base-area choices for every supported Thailand city, including walkability, evening energy, fit, and explicit tradeoffs.
 - [ ] [Internal] 🧭 Kept a selected neighborhood as a city-level route refinement in both local and live catalogue retrieval instead of incorrectly filtering out that city's premade routes.
+- [x] [Fixed] 🧠 Classic trip creation now continues with a healthy backup AI model when the selected provider has no quota, instead of leaving the new trip in an error state.
+- [x] [Fixed] 🧭 Slow or failed generated trips now open reliably so their generation can be retried.
+- [ ] [Internal] 🚦 Added a deployed-runtime smoke check for the generation, personalization, enqueue, and background-worker routes so static-only previews fail verification immediately.

@@ -66,6 +66,7 @@
     "ai:eval:ci": "tsx scripts/run-ai-eval.ts --ci",
     "ai:eval:security": "tsx scripts/run-ai-eval.ts --pack security",
     "ai:eval:security:ci": "tsx scripts/run-ai-eval.ts --pack security --ci",
+    "ai-runtime:smoke": "node scripts/verify-ai-runtime-routes.mjs",
     "doctor": "npx react-doctor@latest"
   },
   "dependencies": {

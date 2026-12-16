@@ -5,6 +5,8 @@ import { normalizeTransportMode } from "../../shared/transportModes.ts";
 import {
   generateProviderItinerary,
   resolveTimeoutMs,
+  type ProviderGenerationOptions,
+  type ProviderGenerationResult,
 } from "../edge-lib/ai-provider-runtime.ts";
 import { persistAiGenerationTelemetry } from "../edge-lib/ai-generation-telemetry.ts";
 
@@ -257,6 +259,65 @@ const asObject = (value: unknown): Record<string, unknown> | null => {
 };
 
 const isWorkerEnabled = (): boolean => isEnabledFlag(readEnv("AI_GENERATION_ASYNC_WORKER_ENABLED"));
+
+interface WorkerProviderFallbackTrace {
+  requestedProvider: string;
+  requestedModel: string;
+  provider: string;
+  model: string;
+  reason: string;
+}
+
+interface WorkerProviderGenerationOutcome {
+  result: ProviderGenerationResult;
+  fallback: WorkerProviderFallbackTrace | null;
+}
+
+type ProviderGenerator = (options: ProviderGenerationOptions) => Promise<ProviderGenerationResult>;
+
+const isProviderFallbackEnabled = (): boolean => {
+  const configured = readEnv("AI_GENERATION_PROVIDER_FALLBACK_ENABLED").trim();
+  return configured ? isEnabledFlag(configured) : true;
+};
+
+export const shouldFallbackWorkerProvider = (result: ProviderGenerationResult): boolean => {
+  if (result.ok || !isProviderFallbackEnabled()) return false;
+  const code = result.value.code.trim().toUpperCase();
+  return code.endsWith("_QUOTA_EXHAUSTED") || code.endsWith("_KEY_MISSING");
+};
+
+export const generateWorkerProviderItinerary = async (
+  options: ProviderGenerationOptions,
+  generate: ProviderGenerator = generateProviderItinerary,
+): Promise<WorkerProviderGenerationOutcome> => {
+  const primary = await generate(options);
+  if (!shouldFallbackWorkerProvider(primary)) {
+    return { result: primary, fallback: null };
+  }
+
+  const fallbackProvider = readEnv("AI_GENERATION_FALLBACK_PROVIDER").trim().toLowerCase() || "gemini";
+  const fallbackModel = readEnv("AI_GENERATION_FALLBACK_MODEL").trim() || "gemini-3.1-flash-lite";
+  const requestedProvider = options.provider.trim().toLowerCase();
+  const requestedModel = options.model.trim();
+  if (fallbackProvider === requestedProvider && fallbackModel === requestedModel) {
+    return { result: primary, fallback: null };
+  }
+
+  return {
+    result: await generate({
+      ...options,
+      provider: fallbackProvider,
+      model: fallbackModel,
+    }),
+    fallback: {
+      requestedProvider,
+      requestedModel,
+      provider: fallbackProvider,
+      model: fallbackModel,
+      reason: primary.value.code,
+    },
+  };
+};
 
 const classifyFailureKind = (params: {
   code?: string | null;
@@ -1317,13 +1378,25 @@ const processJob = async (
   const startedAt = Date.now();
 
   try {
-    const generation = await generateProviderItinerary({
+    const generationOutcome = await generateWorkerProviderItinerary({
       prompt: payload.prompt,
       provider,
       model,
       timeoutMs: WORKER_PROVIDER_TIMEOUT_MS,
       jsonSchema: TRIP_ITINERARY_STRUCTURED_OUTPUT_SCHEMA,
     });
+    const generation = generationOutcome.result;
+    const providerFallbackMetadata = generationOutcome.fallback
+      ? {
+        provider_fallback: {
+          requested_provider: generationOutcome.fallback.requestedProvider,
+          requested_model: generationOutcome.fallback.requestedModel,
+          provider: generationOutcome.fallback.provider,
+          model: generationOutcome.fallback.model,
+          reason: generationOutcome.fallback.reason,
+        },
+      }
+      : {};
     const durationMs = Math.max(0, Date.now() - startedAt);
 
     if (!generation.ok) {
@@ -1331,6 +1404,8 @@ const processJob = async (
       const statusCode = "status" in generation ? generation.status : 500;
       const message = asString(failure.error) || "Provider generation failed.";
       const errorCode = asString(failure.code) || "ASYNC_WORKER_PROVIDER_FAILED";
+      const failureProvider = generationOutcome.fallback?.provider || provider;
+      const failureModel = generationOutcome.fallback?.model || model;
       const failureKind = classifyFailureKind({
         code: errorCode,
         status: statusCode,
@@ -1340,8 +1415,8 @@ const processJob = async (
         flow: payload.flow,
         attemptId: payload.attemptId,
         requestId: payload.requestId,
-        provider,
-        model,
+        provider: failureProvider,
+        model: failureModel,
         providerModel: asString(failure.providerModel),
         statusCode,
         failureKind,
@@ -1351,6 +1426,7 @@ const processJob = async (
         metadata: {
           source: WORKER_SOURCE,
           details: asString(failure.details),
+          ...providerFallbackMetadata,
         },
       });
 
@@ -1361,8 +1437,8 @@ const processJob = async (
       const attemptLogged = await finishAttempt(config, {
         p_attempt_id: payload.attemptId,
         p_state: "failed",
-        p_provider: provider,
-        p_model: model,
+        p_provider: failureProvider,
+        p_model: failureModel,
         p_provider_model: asString(failure.providerModel),
         p_request_id: payload.requestId,
         p_duration_ms: durationMs,
@@ -1373,6 +1449,7 @@ const processJob = async (
         p_metadata: {
           source: WORKER_SOURCE,
           details: asString(failure.details),
+          ...providerFallbackMetadata,
           trip_upsert_ok: failedTripPersisted,
           trip_version_ok: failedTripVersionLogged,
         },
@@ -1397,8 +1474,8 @@ const processJob = async (
       await persistAiGenerationTelemetry({
         source: "create_trip",
         requestId: payload.requestId,
-        provider,
-        model,
+        provider: failureProvider,
+        model: failureModel,
         providerModel: asString(failure.providerModel) || undefined,
         status: "failed",
         latencyMs: durationMs,
@@ -1412,6 +1489,7 @@ const processJob = async (
           queue_request_id: payload.queueRequestId,
           flow: payload.flow,
           source: payload.source,
+          ...providerFallbackMetadata,
         },
       });
       return {
@@ -1450,6 +1528,7 @@ const processJob = async (
         statusCode: 200,
         metadata: {
           source: WORKER_SOURCE,
+          ...providerFallbackMetadata,
         },
       },
     );
@@ -1477,6 +1556,7 @@ const processJob = async (
       p_status_code: 200,
       p_metadata: {
         source: WORKER_SOURCE,
+        ...providerFallbackMetadata,
         trip_upsert_ok: true,
         trip_version_ok: true,
       },
@@ -1513,6 +1593,7 @@ const processJob = async (
         queue_request_id: payload.queueRequestId,
         flow: payload.flow,
         source: payload.source,
+        ...providerFallbackMetadata,
       },
     });
     return {
