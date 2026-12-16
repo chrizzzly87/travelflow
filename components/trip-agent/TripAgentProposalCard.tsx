@@ -8,7 +8,8 @@ import { applyTripAgentOperations, type TripAgentChangeSetV1 } from '../../share
 import { trackEvent } from '../../services/analyticsService';
 import {
     applyTripAgentProposal,
-    loadAppliedTripVersion,
+    redoTripAgentProposal,
+    reopenTripAgentProposal,
     readTripAgentError,
     rejectTripAgentProposal,
     revertTripAgentProposal,
@@ -208,7 +209,7 @@ export const TripAgentProposalCard: React.FC<{
     onAskAgain?: () => void;
 }> = ({
     trip,
-    changeSet,
+    changeSet: originalChangeSet,
     onApplied,
     onPreviewTrip,
     onRevertAgentChange,
@@ -221,6 +222,9 @@ export const TripAgentProposalCard: React.FC<{
     onAskAgain,
 }) => {
     const { t } = useTranslation('common');
+    const [reopenedChangeSet, setReopenedChangeSet] = useState<TripAgentChangeSetV1 | null>(null);
+    const changeSet = reopenedChangeSet || originalChangeSet;
+    const [transitionBusy, setTransitionBusy] = useState(false);
     const groups = useMemo(() => groupTripAgentChanges(trip, changeSet.operations), [changeSet.operations, trip]);
     const [selectedIds, setSelectedIds] = useState<string[]>(
         () => changeSet.operations.map((operation) => operation.id),
@@ -234,10 +238,6 @@ export const TripAgentProposalCard: React.FC<{
         return 'pending';
     });
     const [error, setError] = useState<{ code: string; message: string } | null>(null);
-    // The trip exactly as it stood when this card applied, so Revert restores
-    // that state instead of stepping back through unrelated history entries.
-    const [tripBeforeApply, setTripBeforeApply] = useState<ITrip | null>(null);
-    const [tripAfterApply, setTripAfterApply] = useState<ITrip | null>(null);
     const [applied, setApplied] = useState<{ count: number; requested: number } | null>(() => (
         appliedOperationIds?.length
             ? { count: appliedOperationIds.length, requested: appliedOperationIds.length }
@@ -317,82 +317,52 @@ export const TripAgentProposalCard: React.FC<{
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [shortcutEnabled, state]);
 
-    const hasBeenApplied = Boolean(tripAfterApply);
-
-    /** Puts a reverted set back exactly as it was applied, without re-reviewing. */
-    const redo = async () => {
-        if (!onReapplyAgentChange) return;
-        // After a reload this session holds no snapshot, so the version the
-        // apply wrote is fetched instead.
-        const restored = tripAfterApply
-            || (appliedVersionId ? await loadAppliedTripVersion(changeSet.tripId, appliedVersionId) : null);
-        if (!restored) {
-            setState('error');
-            setError({ code: 'TRIP_AGENT_PROPOSAL_NOT_PENDING', message: t('tripAgent.reapplyUnavailable') });
-            return;
+    const transition = async (direction: 'revert' | 'redo') => {
+        if (transitionBusy) return;
+        setTransitionBusy(true);
+        setError(null);
+        try {
+            const result = await (direction === 'revert' ? revertTripAgentProposal : redoTripAgentProposal)(
+                changeSet.tripId, changeSet.id, trip.updatedAt);
+            onPreviewTrip?.(null);
+            onApplied(result.trip, result.versionId, t(direction === 'revert' ? 'tripAgent.revertLabel' : 'tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }));
+            setState(result.status === 'reverted' ? 'reverted' : 'applied');
+            trackEvent(direction === 'revert' ? 'trip_agent__proposal--revert' : 'trip_agent__proposal--redo', { trip_id: trip.id, change_set_id: changeSet.id });
+        } catch (failure) {
+            const info = readTripAgentError(failure);
+            setError({ code: info.code, message: info.message });
+        } finally {
+            setTransitionBusy(false);
         }
-        onReapplyAgentChange({
-            trip: restored,
-            label: t('tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }),
-            changeSetId: changeSet.id,
-        });
-        setState('applied');
-        trackEvent('trip_agent__proposal--redo', {
-            trip_id: changeSet.tripId,
-            change_set_id: changeSet.id,
-        });
     };
 
-    /** Reopens a closed card so the same set can be adjusted and applied again. */
-    const reviewAgain = () => {
-        setStage('select');
-        setState('pending');
+    const reviewAgain = async () => {
+        if (transitionBusy) return;
+        setTransitionBusy(true);
         setError(null);
-        trackEvent('trip_agent__proposal--review-again', {
-            trip_id: changeSet.tripId,
-            change_set_id: changeSet.id,
-        });
+        try {
+            const result = await reopenTripAgentProposal(changeSet.tripId, changeSet.id, trip.updatedAt);
+            setReopenedChangeSet(result.changeSet);
+            setSelectedIds(result.changeSet.operations.map((operation) => operation.id));
+            setStage('select');
+            setState('pending');
+            trackEvent('trip_agent__proposal--review-again', { trip_id: trip.id, change_set_id: result.changeSet.id });
+        } catch (failure) {
+            const info = readTripAgentError(failure);
+            setError({ code: info.code, message: info.message });
+        } finally {
+            setTransitionBusy(false);
+        }
     };
 
     const apply = async () => {
         if (selectedOperationIds.length === 0 || (state !== 'pending' && state !== 'error')) return;
         setState('applying');
         setError(null);
-        setTripBeforeApply(trip);
-
-        if (hasBeenApplied) {
-            if (!onReapplyAgentChange) {
-                setState('error');
-                setError({ code: 'TRIP_AGENT_PROPOSAL_NOT_PENDING', message: t('tripAgent.reapplyUnavailable') });
-                return;
-            }
-            const recomputed = computePreview(trip, changeSet.operations, selectedOperationIds);
-            if (!recomputed?.trip) {
-                setState('error');
-                setError({ code: 'TRIP_AGENT_NO_OP', message: t('tripAgent.previewFailed') });
-                return;
-            }
-            onPreviewTrip?.(null);
-            setTripAfterApply(recomputed.trip);
-            onReapplyAgentChange({
-                trip: recomputed.trip,
-                label: t('tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }),
-                changeSetId: changeSet.id,
-            });
-            setApplied({ count: selectedOperationIds.length, requested: selectedOperationIds.length });
-            setState('applied');
-            trackEvent('trip_agent__proposal--reapply', {
-                trip_id: changeSet.tripId,
-                change_set_id: changeSet.id,
-                operation_count: selectedOperationIds.length,
-            });
-            return;
-        }
 
         try {
             const result = await applyTripAgentProposal(changeSet.tripId, changeSet.id, selectedOperationIds);
             onPreviewTrip?.(null);
-            setTripAfterApply(result.trip);
             onApplied(result.trip, result.versionId, changeSet.summary);
             setApplied({ count: result.appliedOperationIds.length, requested: selectedOperationIds.length });
             if (result.appliedOperationIds.length < selectedOperationIds.length) {
@@ -434,22 +404,6 @@ export const TripAgentProposalCard: React.FC<{
             .catch(() => undefined);
     };
 
-    const revert = () => {
-        if (!tripBeforeApply || !tripAfterApply || !onRevertAgentChange) return;
-        void Promise.resolve()
-            .then(() => revertTripAgentProposal(changeSet.tripId, changeSet.id))
-            .catch(() => undefined);
-        onRevertAgentChange({
-            trip: tripBeforeApply,
-            redoTrip: tripAfterApply,
-            label: t('tripAgent.revertLabel', { summary: shortSummary(changeSet.summary) }),
-            redoLabel: t('tripAgent.reapplyLabel', { summary: shortSummary(changeSet.summary) }),
-            changeSetId: changeSet.id,
-        });
-        setState('reverted');
-        trackEvent('trip_agent__proposal--revert', { trip_id: changeSet.tripId, change_set_id: changeSet.id });
-    };
-
     if (isSuperseded && state === 'pending') {
         return (
             <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
@@ -464,6 +418,7 @@ export const TripAgentProposalCard: React.FC<{
                 className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2"
                 aria-label={t('tripAgent.review')}
             >
+                {error && <p role="alert" className="text-xs text-red-700">{error.message}</p>}
                 {state === 'applied' ? <Check className="size-4 shrink-0 text-emerald-600" /> : null}
                 <span className="min-w-0 flex-1 text-xs text-slate-700">
                     {state === 'applied'
@@ -473,17 +428,17 @@ export const TripAgentProposalCard: React.FC<{
                         : state === 'reverted' ? t('tripAgent.revertedHint') : t('tripAgent.discarded')}
                 </span>
                 {(state === 'applied' || state === 'reverted') && (
-                    <Button type="button" variant="ghost" size="sm" onClick={reviewAgain}>
+                    <Button type="button" variant="ghost" size="sm" disabled={transitionBusy} onClick={() => void reviewAgain()}>
                         <PencilLine className="size-3.5" />{t('tripAgent.reviewAgain')}
                     </Button>
                 )}
-                {state === 'reverted' && onReapplyAgentChange && (tripAfterApply || appliedVersionId) && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => void redo()}>
+                {state === 'reverted' && (
+                    <Button type="button" variant="outline" size="sm" disabled={transitionBusy} onClick={() => void transition('redo')}>
                         <RotateCw className="size-3.5" />{t('tripAgent.redo')}
                     </Button>
                 )}
-                {state === 'applied' && onRevertAgentChange && tripBeforeApply && tripAfterApply && (
-                    <Button type="button" variant="ghost" size="sm" onClick={revert}>
+                {state === 'applied' && (
+                    <Button type="button" variant="ghost" size="sm" disabled={transitionBusy} onClick={() => void transition('revert')}>
                         <RotateCcw className="size-3.5" />{t('tripAgent.revert')}
                     </Button>
                 )}
@@ -694,7 +649,7 @@ export const TripAgentProposalCard: React.FC<{
                             {state === 'error' ? <RotateCcw className="size-3.5" /> : null}
                             {state === 'error'
                                 ? t('tripAgent.retryApply')
-                                : hasBeenApplied
+                                : Boolean(reopenedChangeSet)
                                     ? t('tripAgent.applyAgainCount', { count: selectedOperationIds.length })
                                     : t('tripAgent.applyCount', { count: selectedOperationIds.length })}
                         </Button>

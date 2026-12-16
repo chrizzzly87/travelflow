@@ -23,7 +23,7 @@ summary: "Trip Agent brings shared, context-aware planning into each trip while 
 - [x] [Improved] 🔒 Trip Agent's private thinking is no longer shown or stored — only the plan it writes for you.
 - [x] [Improved] 🏷️ Failures name a plain-language reason with a retry, instead of an internal code or a silent stop.
 - [x] [Fixed] 🧷 Fixed approved changes disappearing again, previews flickering, and a change that no longer fits breaking the whole review.
-- [x] [Fixed] ↩️ Revert now puts back exactly the plan you had before applying, instead of undoing whatever you did last.
+- [x] [Fixed] ↩️ Revert and Redo protect edits made since the proposal was applied and keep the chat in sync with saved history.
 - [x] [Improved] 🔁 Reverting now confirms with a message and a Redo button, and an applied set can be reopened, adjusted and applied again.
 - [x] [Improved] 🎟️ Answering a question Trip Agent asked no longer costs one of your daily requests.
 - [x] [Improved] 🏨 Stay and route research is switched on: grounded results arrive as budget-grouped cards and route options.
@@ -40,6 +40,9 @@ summary: "Trip Agent brings shared, context-aware planning into each trip while 
 - [ ] [Internal] 🎚️ Model resolution follows the approved app-wide default, with OpenRouter reasoning effort, data-collection denial and a run budget under Netlify's 60 second synchronous limit.
 - [ ] [Internal] 🪵 Central redaction for logs, run records and client payloads; reasoning parts are stripped before persistence and on read.
 - [ ] [Internal] 🔐 Provider transport failures propagate without retrying the original request outside its privacy policy; malformed request bodies fail before network access.
+- [ ] [Internal] 🎟️ Atomic single-use clarification grants, duplicate-request rejection and all-tier abuse ceilings; provider setup failures refund product allowance.
+- [ ] [Internal] 🗃️ Server transactions capture approval snapshots and commit guarded revert/redo with one version and event; review-again creates a fresh pending record.
+- [ ] [Internal] 🧪 Throwaway PostgreSQL assertions cover quota, refunds, share access, stale reversal protection, version counts and service-only grants; Maps fixtures cover evidence and cancellation.
 - [ ] [Internal] 🧭 Allowlisted specialist boundaries for grounded stay and route research, with an explicit unavailable state when a server-side Maps grounding key is missing.
 - [ ] [Internal] 🧪 Regression coverage for typed operations, wire conversion, redaction, mention parsing, change grouping and the preview-to-apply flow, plus a read-only dry-run script that replays a turn against a real trip.
 - [ ] [Internal] 🧱 Netlify build on Node 22 with a 4 GB heap; dropped the math, mermaid and syntax-highlighting markdown packages that the chat never used.

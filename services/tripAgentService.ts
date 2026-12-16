@@ -1,5 +1,5 @@
 import type { ITrip } from '../types';
-import type { TripAgentContextRef, TripAgentMessage, TripAgentQuotaState } from '../shared/tripAgent';
+import type { TripAgentChangeSetV1, TripAgentContextRef, TripAgentMessage, TripAgentQuotaState } from '../shared/tripAgent';
 import { dbGetAccessToken, dbGetTripVersion } from './dbService';
 
 export interface TripAgentThread {
@@ -100,6 +100,16 @@ export const readTripAgentError = (error: unknown): TripAgentErrorInfo => {
 
 export const tripAgentFetch = authenticatedFetch;
 
+/** UI hint only; the server atomically decides whether the reply is free. */
+export const hasOpenTripAgentQuestion = (messages: TripAgentMessage[]): boolean => {
+    const last = messages.at(-1);
+    return last?.role === 'assistant' && last.parts.some((part) => (
+        part.type === 'tool-ask_traveler'
+        && (part as { state?: string }).state === 'output-available'
+        && (part as { output?: { kind?: string } }).output?.kind === 'trip-agent-question'
+    ));
+};
+
 export const loadTripAgentBootstrap = async (tripId: string, threadId?: string | null): Promise<TripAgentBootstrap> => {
     const params = new URLSearchParams({ tripId });
     if (threadId) params.set('threadId', threadId);
@@ -127,9 +137,21 @@ export const archiveTripAgentThread = (tripId: string, threadId: string): Promis
 export const rejectTripAgentProposal = (tripId: string, changeSetId: string): Promise<{ ok: true }> =>
     mutate({ action: 'reject', tripId, changeSetId });
 
-/** Records that an applied proposal was taken back, so a reload knows it. */
-export const revertTripAgentProposal = (tripId: string, changeSetId: string): Promise<{ ok: true }> =>
-    mutate({ action: 'revert', tripId, changeSetId });
+export interface TripAgentTransitionResult {
+    trip: ITrip;
+    versionId: string;
+    status: 'reverted' | 'applied' | 'applied_partial';
+}
+
+/** The server commits the trip version and proposal lifecycle together. */
+export const revertTripAgentProposal = (tripId: string, changeSetId: string, expectedTripUpdatedAt: number): Promise<TripAgentTransitionResult> =>
+    mutate({ action: 'revert', tripId, changeSetId, expectedTripUpdatedAt });
+
+export const redoTripAgentProposal = (tripId: string, changeSetId: string, expectedTripUpdatedAt: number): Promise<TripAgentTransitionResult> =>
+    mutate({ action: 'redo', tripId, changeSetId, expectedTripUpdatedAt });
+
+export const reopenTripAgentProposal = (tripId: string, changeSetId: string, expectedTripUpdatedAt: number): Promise<{ changeSet: TripAgentChangeSetV1 }> =>
+    mutate({ action: 'reopen', tripId, changeSetId, expectedTripUpdatedAt });
 
 /**
  * Loads the trip version an apply wrote, so a redo works after a reload when

@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildTripAgentChatRequest, readTripAgentError } from '../../services/tripAgentService';
+import { buildTripAgentChatRequest, hasOpenTripAgentQuestion, readTripAgentError } from '../../services/tripAgentService';
 import type { TripAgentContextRef, TripAgentMessage } from '../../shared/tripAgent';
 
 describe('tripAgentService', () => {
+  it('allows a clarification UI only while the question is the last message', () => {
+    const question = { id: 'q', role: 'assistant', parts: [{ type: 'tool-ask_traveler', state: 'output-available', output: { kind: 'trip-agent-question' } }] } as unknown as TripAgentMessage;
+    expect(hasOpenTripAgentQuestion([question])).toBe(true);
+    expect(hasOpenTripAgentQuestion([question, { id: 'answer', role: 'user', parts: [{ type: 'text', text: 'Keep the days' }] }])).toBe(false);
+    expect(hasOpenTripAgentQuestion([])).toBe(false);
+  });
   it('sends only the newest user message while the server reloads canonical history', () => {
     const messages: TripAgentMessage[] = [
       { id: 'old-message', role: 'assistant', parts: [{ type: 'text', text: 'Old answer' }] },

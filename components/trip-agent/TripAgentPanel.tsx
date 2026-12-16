@@ -30,6 +30,7 @@ import { getAnalyticsDebugAttributes, trackEvent } from '../../services/analytic
 import {
     archiveTripAgentThread,
     buildTripAgentChatRequest,
+    hasOpenTripAgentQuestion,
     createTripAgentThread,
     loadTripAgentBootstrap,
     readTripAgentError,
@@ -218,7 +219,7 @@ const ChatMessage: React.FC<{
                     if (block.kind === 'proposal') {
                         return (
                             <TripAgentProposalCard
-                                key={block.key}
+                                key={`${block.key}:${changeSetStatuses?.[block.changeSet.id]?.status || 'pending'}`}
                                 trip={trip}
                                 changeSet={block.changeSet}
                                 onApplied={onApplied}
@@ -430,7 +431,7 @@ const TripAgentChatSession: React.FC<{
     const isProposalPending = Boolean(lastMessage && lastMessage.role === 'assistant'
         && lastMessage.parts.some((part) => part.type.startsWith('tool-') && part.type.includes('create_trip_proposal'))
         && !buildTripAgentMessageBlocks(lastMessage, false).some((block) => block.kind === 'proposal'));
-    const isQuotaReached = quota.remaining === 0;
+    const isQuotaReached = quota.remaining === 0 && !hasOpenTripAgentQuestion(messages);
     const resetTime = new Intl.DateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit' }).format(new Date(quota.resetsAt));
     const shortcutChangeSetId = useMemo(() => {
         for (const message of [...messages].reverse()) {
@@ -455,8 +456,10 @@ const TripAgentChatSession: React.FC<{
         });
         setDraftText('');
         setCommandMenu(null);
-        await sendMessage({ text: trimmed });
-    }, [activeContextRefs.length, isGenerating, isQuotaReached, sendMessage, thread.id, trip.id]);
+        // Keep the context on the optimistic message as well as the request.
+        // A failed stream may never deliver a persisted message back to useChat.
+        await sendMessage({ text: trimmed, metadata: { contextRefs: structuredClone(activeContextRefs) } });
+    }, [activeContextRefs, isGenerating, isQuotaReached, sendMessage, thread.id, trip.id]);
 
     const retryLastMessage = useCallback(async () => {
         if (!latestUserMessage || !latestUserText || isGenerating || isQuotaReached) return;
@@ -468,7 +471,7 @@ const TripAgentChatSession: React.FC<{
         });
         const persisted = latestUserMessage.metadata?.contextRefs as TripAgentContextRef[] | undefined;
         retryContextRef.current = Array.isArray(persisted) ? persisted : null;
-        await sendMessage({ text: latestUserText, messageId: latestUserMessage.id });
+        await sendMessage({ text: latestUserText, messageId: latestUserMessage.id, metadata: latestUserMessage.metadata });
     }, [activeContextRefs.length, clearError, isGenerating, isQuotaReached, latestUserMessage, latestUserText, sendMessage, thread.id, trip.id]);
 
     const updateDraft = (value: string) => {

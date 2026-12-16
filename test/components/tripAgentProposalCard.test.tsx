@@ -13,11 +13,17 @@ vi.mock('react-i18next', () => ({
 
 const applyTripAgentProposalMock = vi.fn();
 const rejectTripAgentProposalMock = vi.fn();
+const revertMock = vi.fn();
+const redoMock = vi.fn();
+const reopenMock = vi.fn();
 
 vi.mock('../../services/tripAgentService', async () => {
     const actual = await vi.importActual<typeof import('../../services/tripAgentService')>('../../services/tripAgentService');
     return {
         ...actual,
+        revertTripAgentProposal: (...args: unknown[]) => revertMock(...args),
+        redoTripAgentProposal: (...args: unknown[]) => redoMock(...args),
+        reopenTripAgentProposal: (...args: unknown[]) => reopenMock(...args),
         applyTripAgentProposal: (...args: unknown[]) => applyTripAgentProposalMock(...args),
         rejectTripAgentProposal: (...args: unknown[]) => rejectTripAgentProposalMock(...args),
     };
@@ -220,198 +226,77 @@ describe('TripAgentProposalCard per-operation review', () => {
     });
 });
 
-describe('TripAgentProposalCard revert', () => {
-    it('restores the trip as it stood before the apply, not the last history entry', async () => {
-        const user = userEvent.setup();
-        const onRevertAgentChange = vi.fn();
-        const appliedTrip = { ...trip, title: 'Portugal, revised' } as ITrip;
-        applyTripAgentProposalMock.mockResolvedValue({
-            trip: appliedTrip,
-            versionId: 'version-1',
-            status: 'applied',
-            appliedOperationIds: ['op-1'],
-            noOpOperationIds: [],
-        });
-
-        render(
-            <TripAgentProposalCard
-                trip={trip}
-                changeSet={changeSet}
-                onApplied={vi.fn()}
-                onRevertAgentChange={onRevertAgentChange}
-            />,
-        );
-
-        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
-        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
-
-        await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
-
-        expect(onRevertAgentChange).toHaveBeenCalledTimes(1);
-        const [{ trip: restored }] = onRevertAgentChange.mock.calls[0];
-        expect(restored.title).toBe('Portugal');
-        expect(restored.items.some((item: { id: string }) => item.id === 'activity-1')).toBe(true);
-    });
-
-    it('offers no revert until something was applied', () => {
-        render(
-            <TripAgentProposalCard
-                trip={trip}
-                changeSet={changeSet}
-                onApplied={vi.fn()}
-                onRevertAgentChange={vi.fn()}
-                serverStatus="applied"
-            />,
-        );
-
-        // Reloaded as applied: this session has no pre-apply snapshot to restore.
-        expect(screen.queryByRole('button', { name: 'tripAgent.revert' })).toBeNull();
-    });
-});
-
-describe('TripAgentProposalCard reopen and reapply', () => {
-    it('reopens an applied set and applies it again locally, without a second server call', async () => {
-        const user = userEvent.setup();
-        const onReapplyAgentChange = vi.fn();
-        applyTripAgentProposalMock.mockResolvedValue({
-            trip,
-            versionId: 'version-1',
-            status: 'applied',
-            appliedOperationIds: ['op-1'],
-            noOpOperationIds: [],
-        });
-
-        render(
-            <TripAgentProposalCard
-                trip={trip}
-                changeSet={changeSet}
-                onApplied={vi.fn()}
-                onRevertAgentChange={vi.fn()}
-                onReapplyAgentChange={onReapplyAgentChange}
-            />,
-        );
-
-        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
-        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
-        expect(applyTripAgentProposalMock).toHaveBeenCalledTimes(1);
-
-        await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.applyAgainCount' }));
-
-        // The change set is no longer pending on the server, so a reapply is a
-        // local adoption of the recomputed trip.
-        expect(applyTripAgentProposalMock).toHaveBeenCalledTimes(1);
-        expect(onReapplyAgentChange).toHaveBeenCalledTimes(1);
-        expect(onReapplyAgentChange.mock.calls[0][0].trip.items.some(
-            (item: { id: string }) => item.id === 'activity-1',
-        )).toBe(false);
-    });
-
-    it('hands the redo snapshot to the reverting caller', async () => {
-        const user = userEvent.setup();
-        const onRevertAgentChange = vi.fn();
-        const appliedTrip = { ...trip, title: 'Portugal, revised' } as ITrip;
-        applyTripAgentProposalMock.mockResolvedValue({
-            trip: appliedTrip,
-            versionId: 'version-1',
-            status: 'applied',
-            appliedOperationIds: ['op-1'],
-            noOpOperationIds: [],
-        });
-
-        render(
-            <TripAgentProposalCard
-                trip={trip}
-                changeSet={changeSet}
-                onApplied={vi.fn()}
-                onRevertAgentChange={onRevertAgentChange}
-            />,
-        );
-
-        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
-        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
-        await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
-
-        const [payload] = onRevertAgentChange.mock.calls[0];
-        expect(payload.trip.title).toBe('Portugal');
-        expect(payload.redoTrip.title).toBe('Portugal, revised');
-    });
-});
-
-describe('TripAgentProposalCard never traps the reviewer', () => {
-    const applyOnce = async (user: ReturnType<typeof userEvent.setup>) => {
-        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.applyCount' }));
-        await waitFor(() => expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy());
-    };
-
+describe('server-approved proposal transitions', () => {
     beforeEach(() => {
-        applyTripAgentProposalMock.mockResolvedValue({
-            trip,
-            versionId: 'version-1',
-            status: 'applied',
-            appliedOperationIds: ['op-1'],
-            noOpOperationIds: [],
-        });
+        revertMock.mockReset();
+        redoMock.mockReset();
+        reopenMock.mockReset();
     });
-
-    it('lets a reopened card be discarded again', async () => {
+    it('adopts a server-committed revert exactly once and never restores a local snapshot', async () => {
         const user = userEvent.setup();
-        render(
-            <TripAgentProposalCard
-                trip={trip}
-                changeSet={changeSet}
-                onApplied={vi.fn()}
-                onReapplyAgentChange={vi.fn()}
-            />,
-        );
-
-        await applyOnce(user);
-        await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.discard' }));
-
-        expect(screen.getByText('tripAgent.discarded')).toBeTruthy();
-    });
-
-    it('offers redo and review on a reverted card', async () => {
-        const user = userEvent.setup();
-        const onReapplyAgentChange = vi.fn();
-        render(
-            <TripAgentProposalCard
-                trip={trip}
-                changeSet={changeSet}
-                onApplied={vi.fn()}
-                onRevertAgentChange={vi.fn()}
-                onReapplyAgentChange={onReapplyAgentChange}
-            />,
-        );
-
-        await applyOnce(user);
+        const onApplied = vi.fn();
+        const localRevert = vi.fn();
+        const restored = { ...trip, updatedAt: 20 };
+        revertMock.mockResolvedValue({ trip: restored, versionId: 'undo-version', status: 'reverted' });
+        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} serverStatus="applied"
+            onApplied={onApplied} onRevertAgentChange={localRevert} />);
         await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
+        await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+        expect(revertMock).toHaveBeenCalledWith(trip.id, changeSet.id, trip.updatedAt);
+        expect(onApplied).toHaveBeenCalledWith(restored, 'undo-version', 'tripAgent.revertLabel');
+        expect(localRevert).not.toHaveBeenCalled();
         expect(screen.getByText('tripAgent.revertedHint')).toBeTruthy();
-
-        await user.click(screen.getByRole('button', { name: 'tripAgent.redo' }));
-
-        expect(onReapplyAgentChange).toHaveBeenCalledTimes(1);
+    });
+    it('keeps later edits intact when the server rejects a stale revert', async () => {
+        const user = userEvent.setup();
+        const onApplied = vi.fn();
+        revertMock.mockRejectedValue(new Error('This proposal is based on an older trip version.'));
+        render(<TripAgentProposalCard trip={{ ...trip, title: 'Later edit', updatedAt: 30 }}
+            changeSet={changeSet} serverStatus="applied" onApplied={onApplied} />);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.revert' }));
+        await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+        expect(onApplied).not.toHaveBeenCalled();
         expect(screen.getByText('tripAgent.appliedCount')).toBeTruthy();
     });
-
-    it('explains rather than silently failing when a reapply has nowhere to go', async () => {
+    it('redoes through the server after reload without a browser snapshot', async () => {
         const user = userEvent.setup();
-        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} onApplied={vi.fn()} />);
-
-        await applyOnce(user);
+        const onApplied = vi.fn();
+        redoMock.mockResolvedValue({ trip: { ...trip, updatedAt: 40 }, versionId: 'redo-version', status: 'applied' });
+        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} serverStatus="reverted" onApplied={onApplied} />);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.redo' }));
+        await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1));
+        expect(redoMock).toHaveBeenCalledWith(trip.id, changeSet.id, trip.updatedAt);
+    });
+    it('does not report success or adopt anything when redo fails', async () => {
+        const user = userEvent.setup();
+        const onApplied = vi.fn();
+        redoMock.mockRejectedValue(new Error('Persistence failed'));
+        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} serverStatus="reverted" onApplied={onApplied} />);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.redo' }));
+        await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+        expect(onApplied).not.toHaveBeenCalled();
+        expect(screen.getByText('tripAgent.revertedHint')).toBeTruthy();
+    });
+    it('review-again creates a fresh pending record and applies only through server approval', async () => {
+        const user = userEvent.setup();
+        const localReapply = vi.fn();
+        const fresh = { ...changeSet, id: 'fresh-proposal' };
+        reopenMock.mockResolvedValue({ changeSet: fresh });
+        applyTripAgentProposalMock.mockResolvedValue({ trip, versionId: 'new-version', status: 'applied', appliedOperationIds: ['op-1'], noOpOperationIds: [] });
+        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} serverStatus="applied"
+            onApplied={vi.fn()} onReapplyAgentChange={localReapply} />);
         await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
-        await user.click(screen.getByRole('button', { name: 'tripAgent.preview' }));
+        await user.click(await screen.findByRole('button', { name: 'tripAgent.preview' }));
         await user.click(screen.getByRole('button', { name: 'tripAgent.applyAgainCount' }));
-
-        expect(screen.getByRole('alert').textContent).toContain('tripAgent.reapplyUnavailable');
-        // and the card can still be closed
-        await user.click(screen.getByRole('button', { name: 'tripAgent.discard' }));
-        expect(screen.getByText('tripAgent.discarded')).toBeTruthy();
+        await waitFor(() => expect(applyTripAgentProposalMock).toHaveBeenCalledWith(trip.id, fresh.id, ['op-1']));
+        expect(localReapply).not.toHaveBeenCalled();
+    });
+    it('a failed reopen leaves the closed record intact with an actionable error', async () => {
+        const user = userEvent.setup();
+        reopenMock.mockRejectedValue(new Error('This proposal is based on an older trip version.'));
+        render(<TripAgentProposalCard trip={trip} changeSet={changeSet} serverStatus="applied" onApplied={vi.fn()} />);
+        await user.click(screen.getByRole('button', { name: 'tripAgent.reviewAgain' }));
+        await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+        expect(screen.queryByRole('button', { name: 'tripAgent.preview' })).toBeNull();
     });
 });

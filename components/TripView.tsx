@@ -1025,8 +1025,10 @@ const useTripViewRender = ({
     // Recovery and save paths read this ref. A preview is a rendering state, so
     // it must never be what those paths write back: that turned an applied
     // change into a disappearing one.
-    tripRef.current = agentPreviewTrip ? (agentCanonicalTrip ?? trip) : trip;
-    onUpdateTripRef.current = onUpdateTrip;
+    useLayoutEffect(() => {
+        tripRef.current = agentPreviewTrip ? (agentCanonicalTrip ?? trip) : trip;
+        onUpdateTripRef.current = onUpdateTrip;
+    }, [agentPreviewTrip, agentCanonicalTrip, trip, onUpdateTrip]);
     const [generationNowMs, setGenerationNowMs] = useState(() => Date.now());
     const [retryModelId, setRetryModelId] = useState<string>(getDefaultCreateTripModel().id);
     const isReleaseNoticeReady = useReleaseNoticeReady({ suppressReleaseNotice });
@@ -2239,7 +2241,9 @@ const useTripViewRender = ({
         stripHistoryPrefix,
         showToast,
     });
-    navigateHistoryRef.current = navigateHistory;
+    useLayoutEffect(() => {
+        navigateHistoryRef.current = navigateHistory;
+    }, [navigateHistory]);
 
     const setPendingLabel = useCallback((label: string) => {
         pendingHistoryLabelRef.current = label;

@@ -330,17 +330,23 @@ export const reserveTripAgentQuota = async (
   userId: string,
   requestId: string,
   tripId: string,
-): Promise<TripAgentQuotaState & { allowed: boolean }> => {
+  options: { threadId?: string; shareToken?: string | null; dailyCeiling?: number } = {},
+): Promise<TripAgentQuotaState & { allowed: boolean; idempotent?: boolean; blockReason?: string | null }> => {
   const result = await rpc<{
     allowed: boolean;
     used: number;
     limit: number | null;
     remaining: number | null;
     resetsAt: string;
+    idempotent?: boolean;
+    blockReason?: string | null;
   } | undefined>('reserve_trip_agent_request', {
     p_user_id: userId,
     p_request_id: requestId,
     p_trip_id: tripId,
+    p_thread_id: options.threadId ?? null,
+    p_share_token: options.shareToken ?? null,
+    p_daily_ceiling: options.dailyCeiling ?? 120,
   });
   if (!result || typeof result.allowed !== 'boolean') {
     throw new Error('Trip Agent quota reservation is not configured.');

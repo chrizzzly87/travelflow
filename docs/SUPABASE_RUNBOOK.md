@@ -4,6 +4,53 @@ This document captures the current database-backed trip system, setup steps, and
 
 ## Scope
 
+### Trip Agent correction migrations (2026-09-08)
+
+The new quota and reversal migrations are **pending on the hosted project**.
+Netlify deployments do not execute SQL. Keep global Trip Agent rollout disabled
+until the database and runtime have both passed the authenticated smoke test.
+
+Apply these files in order after the existing Trip Agent foundation migrations:
+
+1. `20260904120000_trip_agent_access_and_stale_fix.sql`
+2. `20260904130000_trip_agent_drop_legacy_apply_overload.sql`
+3. `20260904140000_trip_agent_reverted_status.sql`
+4. `20260905082638_trip_agent_atomic_run_reservations.sql`
+5. `20260908062958_trip_agent_atomic_reversal.sql`
+
+First check the project's migration history; apply only missing migrations.
+The reversal migration renames the old apply function and is intentionally a
+one-time migration. Do not run it twice directly in the SQL editor.
+Deploy the matching runtime after applying the migrations: the old reservation
+overload is removed, so older runtime deployments are not compatible with the
+new quota RPC. Roll back by disabling the feature while deploying compatible
+code; do not drop audit rows or reversal snapshots to roll back.
+
+Local verification uses a new, empty PostgreSQL database, never production:
+
+```sh
+psql "$TRIP_AGENT_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/trip_agent_runtime_fixture.sql
+psql "$TRIP_AGENT_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/trip_agent_runtime.verify.sql
+node scripts/verify-trip-agent-concurrency.mjs
+```
+
+The fixture loads actual migrations against minimal parent-table stand-ins.
+Assertions exercise the fourth free request, duplicate ID rejection, single-use
+clarification, refund idempotency, abuse accounting, editable-share quota,
+approval snapshot capture, stale revert protection, one version/event per
+transition, redo and fresh review records. They do not prove every production
+RLS policy or browser interaction.
+
+Previously applied proposals without captured before/after snapshots cannot be
+reverted through the new RPC. They fail safely with a stale-proposal response.
+Review again creates a fresh pending proposal that still needs approval.
+
+After migration and matching deployment, verify with a registered editor:
+send/reload, apply a selected subset, undo, redo, edit something unrelated and
+confirm the old reversal is refused. Confirm the fourth new free request is
+blocked before provider access and a single clarification remains available.
+Inspect the linked trip version and event for every accepted transition.
+
 Implemented in this project:
 
 - Trip persistence by `trip.id` (no long encoded URL state for normal usage).

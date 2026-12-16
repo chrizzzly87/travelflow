@@ -31,10 +31,13 @@ pulls Node/OIDC dependencies that the Deno edge runtime cannot load. Every other
 | `chat` | reserves quota, stores the user message, streams a run |
 | `apply` | applies selected operations atomically as one trip version |
 | `reject` | marks a proposal rejected |
+| `revert` / `redo` | commit a guarded reversal as a trip version plus lifecycle/event update |
+| `reopen` | create a fresh pending proposal for another review, without a model request |
 
 Failures are classified into named codes (`TRIP_AGENT_PERSISTENCE_FAILED`,
-`TRIP_AGENT_MODEL_NOT_CONFIGURED`, `TRIP_AGENT_QUOTA_EXCEEDED`, …) with a bounded
-detail and the request id, which the panel renders inside the conversation.
+`TRIP_AGENT_MODEL_NOT_CONFIGURED`, `TRIP_AGENT_QUOTA_EXCEEDED`, …) with an authored
+sentence and the request id, which the panel renders inside the conversation.
+Raw provider/database exception text is not returned to the browser.
 
 ## Model selection
 
@@ -68,9 +71,11 @@ The allowlist lives in `trip_agent_definitions.tool_allowlist`; anything outside
 it is dropped before the run starts. `ask_traveler` is always active, since the
 stored allowlists predate it.
 
-Only one proposal is open per trip: creating a change set closes any pending one
+Creating a change set closes pending proposals in the same thread
 (`rejected`), and the panel marks the older card as replaced. A follow-up answer
 must arrive as a single new proposal, not a second competing one.
+This replacement currently uses separate writes; atomic replacement remains a
+release gate in the delivery checklist.
 
 ### Specialists (read-only, via MCP)
 
@@ -148,19 +153,24 @@ Tables: `trip_agent_threads`, `trip_agent_messages`, `trip_agent_runs`,
 collaborators; all mutations go through the service role.
 
 Free accounts get three requests per UTC day, reserved before model access and
-refunded when a run fails before producing anything. Answering a question the
-agent itself asked (`ask_traveler`) is a free continuation: the server checks
-whether the newest assistant message carries an open question and skips the
-reservation, so an ask-first flow does not cost two runs. The refund RPC only
-credits a ledger row it actually charged, so a free continuation cannot refund
-anything.
+refunded when a run fails before producing anything. Every request goes through
+one locked reservation, including clarification replies. The newest complete
+assistant question grants one free continuation for the shared thread, claimed
+once in the ledger. Duplicate request IDs cannot dispatch another model run.
+All non-blocked reservations, including free continuations and refunds, count
+toward the abuse ceiling. Refunds restore only allowance actually charged.
 
 Creating a proposal supersedes any pending proposal **in the same thread**, not
 across the trip: a collaborator's open review in another chat is left alone.
 
-A revert restores the pre-apply trip as a new version *and* marks the change set
-`reverted`. The change set keeps `applied_version_id`, so a redo works after a
-reload even when the browser no longer holds the applied snapshot.
+A revert/redo locks the change set and trip, rechecks edit access, and compares
+both the caller's revision and the complete current trip data against the last
+transition snapshot. Later edits therefore cannot be overwritten. The server
+restores its captured before/after data, assigns a new revision, and commits
+one version, lifecycle update and audit event together. React adopts that
+committed version without another remote write. Snapshot-less legacy proposals
+fail safely. Review again creates a new pending record at the current revision;
+it never applies operations locally to bypass approval.
 
 ## Privacy and secrets
 
@@ -179,15 +189,24 @@ sentence only; the redacted diagnostic stays in the server log beside the
 request id.
 
 On the OpenRouter path the request denies provider data collection and provider
-fallbacks, and the configured default model must appear in the administrator's
-approved list or it is not used. The Gateway path carries the same guarantee
-through `zeroDataRetention`.
+fallbacks, and the configured app default must appear in the administrator's
+approved list or it is not used. A failed transport propagates to the SDK; it
+never retries the original body without those controls. Malformed provider
+request bodies fail before network access.
+
+The Vercel Gateway path requests `zeroDataRetention`. These are different
+provider controls, not evidence of identical retention guarantees. The current
+environment override and app-default precedence differ from the original
+registry-first Gateway plan. Setting `AI_GATEWAY_API_KEY` alone does not change
+that precedence. Gateway routing and approved-provider verification remain open
+release gates. Netlify's own AI Gateway is a separate product and is not used
+by this implementation.
 
 ## Runtime limits
 
 Netlify terminates a synchronous function at 60 seconds, outside this code's
 error handling, so an interactive run is budgeted at 45 seconds
-(`INTERACTIVE_RUN_BUDGET_MS`) and always closes its own run record. Bootstrap
+(`INTERACTIVE_RUN_BUDGET_MS`) with time reserved for closing writes. Bootstrap
 additionally closes messages and runs left behind by a terminated function.
 
 ## Observability
